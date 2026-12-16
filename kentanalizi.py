@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.9"
+SURUM = "0.9.1"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -297,7 +297,7 @@ def harita(alan, yer, dist, katmanlar=None, egim_esik=None, aday=False):
     """Katmanlı etkileşimli harita (altlık: açık gri / uydu).
 
     egim_esik: ör. 15 → eğimi 15°'den büyük DEM hücrelerini kırmızı noktalarla gösterir.
-    aday     : True → geoteknik inceleme adayı bölgeleri (bkz. adaylar()) turuncu gösterir.
+    aday     : adaylar() sonucu (önerilen) ya da True (varsayılan ayarlarla hesaplar); turuncu gösterilir.
     """
     katmanlar = katmanlar or VARSAYILAN
     m = folium.Map(location=konum(yer), zoom_start=14, tiles=None)
@@ -318,8 +318,8 @@ def harita(alan, yer, dist, katmanlar=None, egim_esik=None, aday=False):
         d = dik_alanlar(alan, yer, dist, egim_esik)
         if len(d):
             d.explore(m=m, color="#e00000", marker_kwds={"radius": 3}, name=f"eğim > {egim_esik}° ({len(d)})")
-    if aday:
-        a = adaylar(alan, yer, dist)
+    if aday is not False and aday is not None:
+        a = aday if isinstance(aday, gpd.GeoDataFrame) else adaylar(alan, yer, dist)
         if len(a):
             a.explore(m=m, color="#ff7a00", style_kwds={"fillOpacity": 0.45, "weight": 2},
                       name=f"inceleme adayı ({len(a)})")
@@ -767,6 +767,13 @@ def adaylar(alan, yer, dist, esik=15, su_m=100, yapi_m=100, en_az_hucre=2, bagla
     bolge = bolge.sort_values("alan_ha", ascending=False).reset_index(drop=True)
     bolge["bolge_no"] = range(1, len(bolge) + 1)
     bolge = bolge.to_crs(4326)
+    def _yorum(r):
+        if r["su_m"] == 0:
+            return "su yapısıyla kesişiyor: kanal/dere yatağı şevi olabilir"
+        if r["yapi_m"] <= 10:
+            return "yapılaşmaya bitişik: kazı/dolgu şevi veya doğal yamaç"
+        return "doğal yamaç olabilir"
+    bolge["olasi_neden"] = bolge.apply(_yorum, axis=1)
     if baglam_ekle:
         mrk = bolge.to_crs(utm).representative_point().to_crs(4326)
         bolge["litoloji_bolgesel"] = [_jeo_ozet(p.y, p.x) for p in mrk]
@@ -776,12 +783,17 @@ def adaylar(alan, yer, dist, esik=15, su_m=100, yapi_m=100, en_az_hucre=2, bagla
           f"yapılaşmaya ≤{yapi_m} m (yapılaşma: {kaynak})")
     print("⚠ Ön tespittir: nedeni (doğal yamaç, kazı şevi, dolgu) ve stabilitesi sahada belirlenir.")
     print("⚠", DEM_NOT)
-    sutun = ["bolge_no", "alan_ha", "hucre", "ort_egim", "max_egim", "ort_kot", "su_m", "yapi_m"]
+    sutun = ["bolge_no", "alan_ha", "hucre", "ort_egim", "max_egim", "ort_kot", "su_m", "yapi_m", "olasi_neden"]
     if baglam_ekle:
         sutun += ["litoloji_bolgesel", "nasa_duyarlilik"]
         print("Bağlam:", JEO_ATIF, "|", NASA_ATIF, "— bölge ölçeği")
     bolge[sutun].to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_adaylar.csv", index=False, encoding="utf-8-sig")
     bolge.to_file(f"{_ck(alan, 'qgis')}/{alan}_{dist}_adaylar.geojson", driver="GeoJSON")
+    try:
+        from IPython.display import display
+        display(bolge[sutun])
+    except Exception:
+        print(bolge[sutun].to_string())
     return bolge[sutun + ["geometry"]]
 
 

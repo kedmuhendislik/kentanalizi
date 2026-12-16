@@ -1,5 +1,9 @@
 # Sürümler
 
+## 0.9.1
+- `adaylar()`: `olasi_neden` sütunu (su yapısıyla kesişme → kanal/dere yatağı şevi; yapıya bitişik → kazı/dolgu şevi); tablo geometrisiz gösterilir
+- `harita(..., aday=a)`: adaylar() sonucunu doğrudan alır (aynı ayarlarla tutarlı gösterim)
+
 ## 0.9 — 16.12.2026
 - Bölgesel jeolojik bağlam: `jeoloji()` (Macrostrat API, CC BY 4.0), `duyarlilik()` (NASA küresel heyelan duyarlılığı, yalnızca alan penceresi indirilir), `baglam()`
 - `adaylar()` tablosuna `litoloji_bolgesel` ve `nasa_duyarlilik` sütunları
