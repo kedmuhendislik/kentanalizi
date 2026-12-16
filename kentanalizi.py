@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.8"
+SURUM = "0.9"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -714,7 +714,7 @@ def _birlesim(g):
     return g.union_all() if hasattr(g, "union_all") else g.unary_union
 
 
-def adaylar(alan, yer, dist, esik=15, su_m=100, yapi_m=100, en_az_hucre=2):
+def adaylar(alan, yer, dist, esik=15, su_m=100, yapi_m=100, en_az_hucre=2, baglam_ekle=True):
     """Geoteknik inceleme adayı bölgeler: eğim > esik VE su yapısına ≤ su_m VE yapılaşmaya ≤ yapi_m.
 
     Yapılaşma: önbellekte bina katmanı varsa binalar, yoksa sokak/cadde ağı (vekil) kullanılır.
@@ -767,12 +767,114 @@ def adaylar(alan, yer, dist, esik=15, su_m=100, yapi_m=100, en_az_hucre=2):
     bolge = bolge.sort_values("alan_ha", ascending=False).reset_index(drop=True)
     bolge["bolge_no"] = range(1, len(bolge) + 1)
     bolge = bolge.to_crs(4326)
+    if baglam_ekle:
+        mrk = bolge.to_crs(utm).representative_point().to_crs(4326)
+        bolge["litoloji_bolgesel"] = [_jeo_ozet(p.y, p.x) for p in mrk]
+        bolge["nasa_duyarlilik"] = [_nasa_sinif(alan, yer, dist, p.x, p.y) for p in mrk]
 
     print(f"{len(bolge)} inceleme adayı bölge | eğim > {esik}°, su yapısına ≤{su_m} m, "
           f"yapılaşmaya ≤{yapi_m} m (yapılaşma: {kaynak})")
     print("⚠ Ön tespittir: nedeni (doğal yamaç, kazı şevi, dolgu) ve stabilitesi sahada belirlenir.")
     print("⚠", DEM_NOT)
     sutun = ["bolge_no", "alan_ha", "hucre", "ort_egim", "max_egim", "ort_kot", "su_m", "yapi_m"]
+    if baglam_ekle:
+        sutun += ["litoloji_bolgesel", "nasa_duyarlilik"]
+        print("Bağlam:", JEO_ATIF, "|", NASA_ATIF, "— bölge ölçeği")
     bolge[sutun].to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_adaylar.csv", index=False, encoding="utf-8-sig")
     bolge.to_file(f"{_ck(alan, 'qgis')}/{alan}_{dist}_adaylar.geojson", driver="GeoJSON")
     return bolge[sutun + ["geometry"]]
+
+
+
+# ================================================================ BÖLGESEL JEOLOJİK BAĞLAM
+# Açık kaynaklar; bölge ölçeğidir (1/1M–1/5M ve 1 km). Ayrıntı için MTA 1/25.000 verisi gerekir.
+import json as _json
+
+MACROSTRAT_URL = "https://macrostrat.org/api/v2/geologic_units/map"
+NASA_DUY_URL = "https://gpm.nasa.gov/sites/default/files/downloads/global-landslide-susceptibility-map-2-27-23.tif"
+NASA_SINIF = {1: "çok düşük", 2: "düşük", 3: "orta", 4: "yüksek", 5: "çok yüksek"}
+JEO_ATIF = "Jeoloji: Macrostrat (CC BY 4.0)"
+NASA_ATIF = "Heyelan duyarlılığı: NASA GSFC, Stanley ve Kirschbaum (2017)"
+_OLCEK_SIRA = {"large": 0, "medium": 1, "small": 2, "tiny": 3}
+_jeo_bellek = {}
+
+
+def jeoloji(yer):
+    """Noktadaki jeolojik birimler (Macrostrat), ayrıntılıdan kabaya sıralı tablo."""
+    import requests
+    lat, lon = konum(yer)
+    anahtar = (round(lat, 3), round(lon, 3))
+    if anahtar not in _jeo_bellek:
+        r = requests.get(MACROSTRAT_URL, params={"lat": lat, "lng": lon}, timeout=30)
+        r.raise_for_status()
+        _jeo_bellek[anahtar] = r.json().get("success", {}).get("data", [])
+    satirlar = []
+    for u in _jeo_bellek[anahtar]:
+        satirlar.append({
+            "olcek": u.get("scale"), "birim": u.get("name"), "litoloji": u.get("lith") or "",
+            "yas": f"{u.get('b_int_name', '')}–{u.get('t_int_name', '')}",
+            "kaynak": (u.get("ref") or {}).get("ref_title", "") if isinstance(u.get("ref"), dict) else "",
+            "kaynak_no": u.get("source_id")})
+    t = pd.DataFrame(satirlar)
+    if len(t):
+        t = t.sort_values("olcek", key=lambda c: c.map(_OLCEK_SIRA).fillna(9)).reset_index(drop=True)
+    return t
+
+
+def _jeo_ozet(lat, lon):
+    try:
+        t = jeoloji((lat, lon))
+    except Exception:
+        return "alınamadı"
+    if not len(t):
+        return "kayıt yok"
+    r = t.iloc[0]
+    return f"{r['birim']}" + (f" ({r['litoloji']})" if r["litoloji"] else "") + f" [{r['olcek']}]"
+
+
+def duyarlilik(alan, yer, dist):
+    """NASA küresel heyelan duyarlılığı (1 km), çalışma alanı penceresi → (dizi, transform)."""
+    import rasterio
+    from rasterio.windows import from_bounds
+    yol = _vy(alan, dist, "nasa_duyarlilik", "tif")
+    if not os.path.exists(yol):
+        print("İndiriliyor: NASA heyelan duyarlılığı (yalnızca çalışma alanı penceresi)")
+        w, s_, e, n = ox.utils_geo.bbox_from_point(konum(yer), max(dist * 1.5, 3000))
+        with rasterio.open("/vsicurl/" + NASA_DUY_URL) as src:
+            pen = from_bounds(w, s_, e, n, src.transform).round_offsets().round_lengths()
+            a = src.read(1, window=pen)
+            tr = src.window_transform(pen)
+            prof = dict(driver="GTiff", height=a.shape[0], width=a.shape[1], count=1, dtype=a.dtype,
+                        crs=src.crs, transform=tr, nodata=src.nodata)
+        with rasterio.open(yol, "w", **prof) as d:
+            d.write(a, 1)
+    with rasterio.open(yol) as d:
+        return d.read(1), d.transform
+
+
+def _nasa_sinif(alan, yer, dist, lon, lat):
+    try:
+        a, tr = duyarlilik(alan, yer, dist)
+        c, r = ~tr * (lon, lat)
+        v = int(a[int(r), int(c)])
+        return NASA_SINIF.get(v, str(v))
+    except Exception:
+        return "alınamadı"
+
+
+def baglam(alan, yer, dist):
+    """Çalışma alanı merkezinin bölgesel jeolojik bağlamı: litoloji + NASA duyarlılık dağılımı."""
+    lat, lon = konum(yer)
+    print(f"Merkez ({lat:.4f}, {lon:.4f})")
+    t = jeoloji(yer)
+    try:
+        a, _ = duyarlilik(alan, yer, dist)
+        deg, say = np.unique(a[(a >= 1) & (a <= 5)], return_counts=True)
+        if len(deg):
+            print("NASA duyarlılık dağılımı (1 km hücre):",
+                  ", ".join(f"{NASA_SINIF[int(d)]} %{100 * c / say.sum():.0f}" for d, c in zip(deg, say)))
+    except Exception as ex:
+        print("NASA duyarlılığı alınamadı:", type(ex).__name__)
+    print("⚠ Bölge ölçeğidir (1/1M–1/5M, 1 km); ayrıntılı değerlendirme için MTA 1/25.000 verisi gerekir.")
+    print("Atıf:", JEO_ATIF, "|", NASA_ATIF)
+    return t

@@ -1,5 +1,9 @@
 # Sürümler
 
+## 0.9 — 16.12.2026
+- Bölgesel jeolojik bağlam: `jeoloji()` (Macrostrat API, CC BY 4.0), `duyarlilik()` (NASA küresel heyelan duyarlılığı, yalnızca alan penceresi indirilir), `baglam()`
+- `adaylar()` tablosuna `litoloji_bolgesel` ve `nasa_duyarlilik` sütunları
+
 ## 0.8 — 16.12.2026
 - `adaylar()`: geoteknik inceleme adayı bölgeler — eğim > eşik, su yapısına ve yapılaşmaya yakın; komşu hücreler bölgelere birleştirilir (alan, ortalama/en fazla eğim, kot, su ve yapı mesafesi). CSV + GeoJSON
 - `harita(..., aday=True)`: adaylar turuncu bölgeler olarak
