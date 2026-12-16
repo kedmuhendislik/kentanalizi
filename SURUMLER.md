@@ -4,6 +4,7 @@
 - Nüfus: önce Meta/CIESIN HRSL (AWS, bulut-optimize, yalnız alan penceresi), olmazsa WorldPop ülke dosyası — Colab'dan WorldPop erişim sorununa çözüm
 - `hex_harita()`: boş/sabit sütunlarda hata vermez
 - `testler/uctan_uca.py`: 21 adımlı çevrimdışı uçtan uca test
+- `kentanalizi.ipynb`: tek tıkla Colab'da açılan hazır not defteri (README'de bağlantı)
 
 ## 0.13.2
 - `rapor()` raporu Colab'da kendiliğinden gösterir

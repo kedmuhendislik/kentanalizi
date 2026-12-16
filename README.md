@@ -2,6 +2,8 @@
 
 Bir yerin haritasını **sayıya ve ürüne** çeviren açık kaynak araç.
 
+**[▶ Colab'da aç](https://colab.research.google.com/github/kedmuhendislik/kentanalizi/blob/main/kentanalizi.ipynb)** — hazır not defteri, tüm adımlar sırayla.
+
 Koordinat ya da yer adı verilir; araç OpenStreetMap'ten kent katmanlarını indirir, Google Drive'a önbelleğe alır, ölçer ve çıktı üretir. Bulutta (Google Colab) çalışır, kurulum gerektirmez.
 
 ## Ne verir
