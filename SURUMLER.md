@@ -1,5 +1,11 @@
 # Sürümler
 
+## 0.21.1 — sağlamlaştırma
+- Geçersiz geometriler (OSM'de kendini kesen poligonlar) okumada otomatik onarılır; kırpma/kesişim hataları önlenir
+- `vs30()` sonucu önbelleğe alınır (rapor, adaylar, sondaj ve zemin teması tekrar hesaplamaz); `yeniden=True` ile zorlanır
+- Yer adı bulunamazsa açık hata mesajı
+- Teste geçersiz poligon ve Vs30 önbellek adımı eklendi
+
 ## 0.21
 - Çökme (obruk) inceleme önceliği: `obruk_sablon()`, `obruk()`, `obruk_harita()`; OSM `natural=sinkhole` katmanı
 - Yöntem: bilinen çökme noktalarından geçen KB (315°) doğrultulu koridor; su yapılarına yakın kesimler "yüksek" öncelik. Tespit değil inceleme önceliği (obruk ağızları 1–1,5 m, 30 m DEM ile görülmez)

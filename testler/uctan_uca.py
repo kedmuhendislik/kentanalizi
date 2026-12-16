@@ -57,8 +57,9 @@ binalar = [affinity.translate(Polygon([(0, 0), (14, 0), (14, 10), (0, 10)]), cx 
 kaydet("bina", binalar, building=["yes"] * len(binalar), **{"building:levels": [str(np.random.randint(1, 9)) for _ in binalar]})
 kaydet("yesil", [Point(cx + 400, cy - 500).buffer(150)], leisure=["park"])
 kaydet("tarim", [Polygon([(cx - 1500, cy - 1500), (cx - 700, cy - 1500), (cx - 700, cy - 900), (cx - 1500, cy - 900)])], landuse=["farmland"])
-kaydet("sanayi", [Polygon([(cx + 600, cy - 1400), (cx + 1400, cy - 1400), (cx + 1400, cy - 700), (cx + 600, cy - 700)])],
-       name=["Rafineri"], landuse=["industrial"])
+kaydet("sanayi", [Polygon([(cx + 600, cy - 1400), (cx + 1400, cy - 1400), (cx + 1400, cy - 700), (cx + 600, cy - 700)]),
+                  Polygon([(cx - 400, cy - 400), (cx - 100, cy - 100), (cx - 100, cy - 400), (cx - 400, cy - 100)])],
+       name=["Rafineri", "Papyon (geçersiz geometri)"], landuse=["industrial", "industrial"])
 kaydet("saglik", [Point(cx + 300 * k, cy - 200 * k) for k in range(-3, 4)], amenity=["clinic"] * 7)
 kaydet("okul", [Point(cx - 250 * k, cy + 150 * k) for k in range(-2, 3)], amenity=["school"] * 5)
 for k in ("ibadet", "toplanma", "demiryolu", "kapali"):
@@ -102,6 +103,7 @@ ADIMLAR = [
     ("jeoloji", lambda: ka.jeoloji(Y)),
     ("baglam", lambda: ka.baglam(A, Y, R)),
     ("vs30", lambda: ka.vs30(A, Y, R)),
+    ("vs30_onbellek", lambda: ka.vs30(A, Y, R)),
     ("zemin_harita", lambda: ka.zemin_harita(A, Y, R)),
     ("sondaj_sablon", lambda: ka.sondaj_sablon("bos_alan")),
     ("sondaj", lambda: ka.sondaj(A, Y, R)),

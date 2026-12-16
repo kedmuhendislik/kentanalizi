@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.21"
+SURUM = "0.21.1"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -145,7 +145,11 @@ def konum(yer):
     if not isinstance(yer, str):
         return tuple(yer)
     if yer not in _konumlar:
-        _konumlar[yer] = ox.geocode(yer)
+        try:
+            _konumlar[yer] = ox.geocode(yer)
+        except Exception as ex:
+            raise ValueError(f"'{yer}' bulunamadı ({type(ex).__name__}). Daha açık yazın (ör. 'Hasankeyf, Batman, Türkiye') "
+                             f"ya da (enlem, boylam) verin.") from None
         print(f"{yer} → {_konumlar[yer]}")
     return _konumlar[yer]
 
@@ -187,8 +191,29 @@ def getir(alan, yer, dist, katman):
         gdf = gpd.read_file(yol)
     else:
         gdf = _indir_katman(yer, dist, katman, yol)
+    if len(gdf):
+        gdf = _onar(gdf)
     if katman == "yol" and len(gdf) and "highway" in gdf.columns:
         gdf["sinif"] = gdf["highway"].map(yol_sinifi)
+    return gdf
+
+
+def _onar(gdf):
+    """Geçersiz geometrileri onarır (OSM'de kendini kesen poligonlar yaygındır); boşları atar."""
+    gdf = gdf[gdf.geometry.notna() & ~gdf.geometry.is_empty]
+    bozuk = ~gdf.geometry.is_valid
+    if bozuk.any():
+        gdf = gdf.copy()
+        gdf.loc[bozuk, "geometry"] = gdf.loc[bozuk, "geometry"].make_valid()
+        # make_valid karma koleksiyon döndürebilir: yalnız asıl geometri türünü tut
+        def sade(g):
+            if g.geom_type != "GeometryCollection":
+                return g
+            from shapely.ops import unary_union
+            parca = [x for x in g.geoms if x.geom_type in ("Polygon", "MultiPolygon")] or \
+                    [x for x in g.geoms if x.geom_type in ("LineString", "MultiLineString")] or list(g.geoms)
+            return unary_union(parca)
+        gdf.loc[bozuk, "geometry"] = gdf.loc[bozuk, "geometry"].map(sade)
     return gdf
 
 
@@ -218,7 +243,12 @@ def _indir_katman(yer, dist, katman, yol):
 
 
 def yenile(alan, dist, katmanlar):
-    """Önbellekteki katmanları siler; sonraki çağrıda güncel veri iner."""
+    """Önbellekteki katmanları siler; sonraki çağrıda güncel veri iner. 'dem' verilirse Vs30 türevleri de silinir."""
+    if "dem" in katmanlar:
+        for f in (f"{CIKTI}/{alan}/qgis/{alan}_{dist}_zemin_sinifi.geojson", f"{CIKTI}/{alan}/tablo/{alan}_{dist}_vs30.csv"):
+            if os.path.exists(f):
+                os.remove(f)
+                print("silindi:", f)
     for k in katmanlar:
         for uz in ("geojson", "graphml", "tif"):
             f = _vy(alan, dist, k, uz)
@@ -957,7 +987,6 @@ def adaylar(alan, yer, dist, esik=15, su_m=100, yapi_m=100, en_az_hucre=2, bagla
 
 # ================================================================ BÖLGESEL JEOLOJİK BAĞLAM
 # Açık kaynaklar; bölge ölçeğidir (1/1M–1/5M ve 1 km). Ayrıntı için MTA 1/25.000 verisi gerekir.
-import json as _json
 
 MACROSTRAT_URL = "https://macrostrat.org/api/v2/geologic_units/map"
 NASA_DUY_URL = "https://gpm.nasa.gov/sites/default/files/downloads/global-landslide-susceptibility-map-2-27-23.tif"
@@ -1743,12 +1772,19 @@ def _tbdy(v):
     return "?"
 
 
-def vs30(alan, yer, dist, olcek_m=900):
+def vs30(alan, yer, dist, olcek_m=900, yeniden=False):
     """Vs30 ve TBDY 2018 ön zemin sınıfı. → (sınıf poligonları GeoDataFrame, özet tablo).
 
     olcek_m: eğimin hesaplandığı yumuşatma ölçeği (yöntemin kalibrasyonu ~900 m).
     Çıktılar: tablo/…_vs30.csv, qgis/…_zemin_sinifi.geojson
     """
+    fz = f"{_ck(alan, 'qgis')}/{alan}_{dist}_zemin_sinifi.geojson"
+    ft = f"{_ck(alan, 'tablo')}/{alan}_{dist}_vs30.csv"
+    if not yeniden and os.path.exists(fz) and os.path.exists(ft):
+        g, tablo = gpd.read_file(fz), pd.read_csv(ft)
+        print(f"Vs30 önbellekten okundu ({len(tablo)} sınıf) — yeniden hesap için yeniden=True")
+        print("⚠", VS30_NOT)
+        return g, tablo
     from scipy.ndimage import uniform_filter
     import rasterio
     from rasterio import features
