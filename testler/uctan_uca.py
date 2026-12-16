@@ -101,7 +101,7 @@ ADIMLAR = [
     ("hekzagon", lambda: ka.hekzagon(A, Y, R, boyut=250)),
     ("hex_harita", lambda: ka.hex_harita(ka.hekzagon(A, Y, R, boyut=250), "nufus")),
 ]
-for tema in ("pafta", "monokrom", "gece", "nolli", "topo", "eskiz"):
+for tema in ("pafta", "monokrom", "gece", "nolli", "topo", "eskiz", "zemin"):
     ADIMLAR.append((f"poster_{tema}", lambda t=tema: ka.poster(A, Y, R, tema=t, format="kare", vurgu=["saglik"], onizleme=False)))
 ADIMLAR += [
     ("poster_A3_bosluk", lambda: ka.poster(A, Y, R, "monokrom", "A3", renk="#1d4e89", kenar=0.05, ust_bosluk=0.25, onizleme=False)),

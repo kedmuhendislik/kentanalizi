@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.17"
+SURUM = "0.18"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -448,7 +448,18 @@ def _tema(ad, renk):
              ("yol:arter", "cizgi", dict(color=m, lw=0.4, titret=2.5, alpha=0.7)),
              ("demiryolu", "cizgi", dict(color=m, lw=0.35, titret=1.0, ls=(0, (3, 2))))]
         return z, c, _karis(m, z, 0.35), False, False
-    raise ValueError(f"Tema yok: {ad}. Seçenekler: pafta, monokrom, gece, nolli, topo, eskiz")
+    if ad == "zemin":      # TBDY ön zemin sınıfı (Vs30) zemin, kent ağı üstte
+        z = "#f2efe8"
+        pal = {"ZA": "#3d5a73", "ZB": "#6f8fa6", "ZC": "#a9bfa4", "ZD": "#e2c98f", "ZE": "#d08a5c"}
+        if renk:   # tek renkten tonlanan palet
+            pal = {k: _karis(renk, z, t) for k, t in zip(["ZA", "ZB", "ZC", "ZD", "ZE"], [0.0, 0.25, 0.5, 0.7, 0.85])}
+        c = [(f"zemin:{k}", "alan", dict(fc=v)) for k, v in pal.items()]
+        c += [("su", "alan", dict(fc="#7f9fb0")), ("su", "cizgi", dict(color="#6a8a9c", lw=0.6)),
+              ("yol:sokak", "cizgi", dict(color="#3b3631", lw=0.15)),
+              ("yol:cadde", "cizgi", dict(color="#2a2622", lw=0.35)),
+              ("yol:arter", "cizgi", dict(color="#1a1714", lw=0.7))]
+        return z, c, "#5d574f", False, False
+    raise ValueError(f"Tema yok: {ad}. Seçenekler: pafta, monokrom, gece, nolli, topo, eskiz, zemin")
 
 
 def _titret(g, sigma, adim=30.0):
@@ -499,6 +510,13 @@ def _veri_katman(alan, yer, dist, kat):
     if kat == "aday":
         f = f"{_ck(alan, 'qgis')}/{alan}_{dist}_adaylar.geojson"
         return gpd.read_file(f) if os.path.exists(f) else _bos()
+    if kat == "zemin":
+        f = f"{_ck(alan, 'qgis')}/{alan}_{dist}_zemin_sinifi.geojson"
+        if not os.path.exists(f):
+            import io as _i, contextlib as _c
+            with _c.redirect_stdout(_i.StringIO()):
+                vs30(alan, yer, dist)
+        return gpd.read_file(f)
     return getir(alan, yer, dist, kat)
 
 
@@ -543,6 +561,8 @@ def _panel(ax, alan, yer, dist, tema, renk, vurgu, vurgu_renk, bina, izgara, izg
     if tema == "topo":
         _topo_ciz(ax, alan, yer, dist, olcek, renk)
         atif = f"{ATIF} | {DEM_ATIF}"
+    if tema == "zemin":
+        atif = f"{ATIF} | {DEM_ATIF} | {VS30_ATIF} — ön tahmin"
 
     z = 1
     for kay, tur, stil in cizim:
@@ -611,7 +631,7 @@ def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vu
            kuzey=False, onizleme=True):
     """Yazısız, katmanlı estetik harita üretir; SVG + PDF + PNG olarak kaydeder.
 
-    tema         : pafta | monokrom | gece | nolli | topo | eskiz
+    tema         : pafta | monokrom | gece | nolli | topo | eskiz | zemin
     format       : ig (3:4) | kare | dikey (9:16) | A4 | A3 | A2
     renk         : monokrom/gece/topo/eskiz ana rengi (ör. "#1d4e89")
     vurgu        : öne çıkarılacak katmanlar, ör. ["saglik", "okul", "aday"]

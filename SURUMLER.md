@@ -1,5 +1,8 @@
 # Sürümler
 
+## 0.18
+- `zemin` poster teması: TBDY ön zemin sınıfı (Vs30) alanları zemin, kent ağı ve su üstte; `renk` ile tek renk tonlu palet
+
 ## 0.17
 - `vs30()`: Wald ve Allen (2007) topoğrafik eğim yöntemiyle Vs30 tahmini (aktif tektonik eşikler, ~900 m eğim ölçeği) ve TBDY 2018 Tablo 16.1'e göre ön zemin sınıfı (ZA–ZE); sınıf poligonları (QGIS) ve alan tablosu
 - `zemin_harita()`: ön zemin sınıfı haritası

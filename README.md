@@ -72,7 +72,7 @@ ka.poster(ALAN, YER, R, tema="monokrom", format="A3", renk="#1d4e89", kenar=0.05
 ka.poster(ALAN, YER, 1500, tema="nolli", format="kare")
 ```
 
-- **tema:** `eskiz` (kalem eskizi; `bina=True` ile bina konturları) · `topo` (rölyef gölgesi + eş yükselti eğrileri; `renk` ile palet) · `pafta` (analitik, tarama desenli) · `monokrom` (tek renk zemin, beyaz ana ağ) · `gece` (koyu zemin, parlak tek renk, km ızgarası) · `nolli` (figür-zemin, binalar siyah)
+- **tema:** `zemin` (TBDY ön zemin sınıfı alanları + kent ağı) · `eskiz` (kalem eskizi; `bina=True` ile bina konturları) · `topo` (rölyef gölgesi + eş yükselti eğrileri; `renk` ile palet) · `pafta` (analitik, tarama desenli) · `monokrom` (tek renk zemin, beyaz ana ağ) · `gece` (koyu zemin, parlak tek renk, km ızgarası) · `nolli` (figür-zemin, binalar siyah)
 - **format:** `ig` 3:4 · `kare` · `dikey` 9:16 · `A4` · `A3` · `A2` (300 dpi)
 - **renk**, **vurgu**, **vurgu_renk**, **bina**, **izgara**, **kenar**, **ust_bosluk** ile ayarlanır
 - Çıktı: Drive'da `kentanalizi/cikti/poster/`. SVG'de her katman ayrı grup (`yol_arter`, `su`, `vurgu_saglik_nokta`, `atif` …)
