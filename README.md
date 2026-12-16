@@ -55,6 +55,9 @@ ka.harita(ALAN, YER, R)
 | `topografya(alan, yer, dist)` | Yükseklik, eğim istatistikleri ve eğim sınıfları |
 | `vs30(alan, yer, dist)` | Vs30 tahmini ve TBDY 2018 ön zemin sınıfı (ZA–ZE) |
 | `zemin_harita(alan, yer, dist)` | Ön zemin sınıfı haritası |
+| `sondaj_sablon(alan)` | Doldurulacak sondaj tablosu (Drive'a CSV) |
+| `sondaj(alan, yer, dist)` | SPT → (N60)30, TBDY sınıfı, YASS, Vs30 tahminiyle karşılaştırma, profil grafiği |
+| `sondaj_harita(alan, yer, dist)` | Kuyular zemin sınıfı haritası üstünde |
 | `adaylar(alan, yer, dist, esik, su_m, yapi_m)` | Geoteknik inceleme adayı bölgeler (eğimli + su yapısına ve yapılaşmaya yakın) |
 | `hekzagon(alan, yer, dist, boyut)` | Altıgen hücre başına nüfus, hizmet, yeşil, eğim, aday göstergeleri |
 | `hex_harita(hx, sutun)` | Gösterge haritası |

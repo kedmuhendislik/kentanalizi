@@ -1,5 +1,9 @@
 # Sürümler
 
+## 0.19
+- Sondaj modülü: `sondaj_sablon()` (Drive'a doldurulacak CSV), `sondaj()` (N60 düzeltmesi, TBDY 2018 (N60)30 harmonik ortalama ve ZC/ZD/ZE sınıfı, YASS, sınıf sınırına yakınlık uyarısı, Vs30 ön tahminiyle uyum), SPT derinlik–N60 profil grafiği, `sondaj_harita()`; rapora "Sondaj verisi" bölümü
+- Örnek etüt raporu (SK-1) ile doğrulandı: (N60)30 = 14,8 → ZE/ZD sınırında; rapor Vs30 = 325 m/s ile ZD vermiş — iki yöntemin birlikte kullanılması gereğinin örneği
+
 ## 0.18
 - `zemin` poster teması: TBDY ön zemin sınıfı (Vs30) alanları zemin, kent ağı ve su üstte; `renk` ile tek renk tonlu palet
 

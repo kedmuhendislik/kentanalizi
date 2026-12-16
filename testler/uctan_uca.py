@@ -84,6 +84,10 @@ os.makedirs(f"{ka.VERI}/test2", exist_ok=True)
 for f in glob.glob(f"{ka.VERI}/{A}/*"):
     shutil.copy(f, f"{ka.VERI}/test2/" + os.path.basename(f).replace(f"{A}_", "test2_", 1))
 
+pd_rows = [["SK-1", Y[0], Y[1], d, n, "CL", 6.0, 1, 1, 1.2, 1] for d, n in zip([1.5, 3, 4.5, 6, 9, 12], [12, 16, 12, 9, 19, 21])]
+import pandas as pd
+pd.DataFrame(pd_rows, columns=ka.SONDAJ_SUTUN).to_csv(f"{ka.VERI}/{A}/{A}_sondaj.csv", index=False)
+
 # ---- testler
 ADIMLAR = [
     ("durum", lambda: ka.durum()),
@@ -96,6 +100,9 @@ ADIMLAR = [
     ("baglam", lambda: ka.baglam(A, Y, R)),
     ("vs30", lambda: ka.vs30(A, Y, R)),
     ("zemin_harita", lambda: ka.zemin_harita(A, Y, R)),
+    ("sondaj_sablon", lambda: ka.sondaj_sablon("bos_alan")),
+    ("sondaj", lambda: ka.sondaj(A, Y, R)),
+    ("sondaj_harita", lambda: ka.sondaj_harita(A, Y, R)),
     ("adaylar", lambda: ka.adaylar(A, Y, R, esik=8, su_m=400, yapi_m=100)),
     ("harita_aday", lambda: ka.harita(A, Y, R, ["yol"], aday=ka.adaylar(A, Y, R, esik=8, su_m=400))),
     ("hekzagon", lambda: ka.hekzagon(A, Y, R, boyut=250)),

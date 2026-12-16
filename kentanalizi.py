@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.18"
+SURUM = "0.19"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -1473,6 +1473,18 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
     b.append(("4b. Zemin sınıfı ön tahmini (Vs30, TBDY 2018)",
               _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(zv[1] if zv else None)))
 
+    if os.path.exists(f"{VERI}/{alan}/{alan}_sondaj.csv"):
+        sk, t, h = _yakala(lambda: sondaj(alan, yer, dist, grafik=False))
+        icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(sk)
+        try:
+            _yakala(lambda: _spt_grafik(alan, sk.attrs["deneyler"], sk, onizleme=False))
+            pr = f"{CIKTI}/{alan}/tablo/{alan}_spt_profil.png"
+            if os.path.exists(pr):
+                icerik += _gorsel_html(pr, 1200)
+        except Exception:
+            pass
+        b.append(("4c. Sondaj verisi (SPT, TBDY 2018)", icerik))
+
     hx, t, h = _yakala(hekzagon, alan, yer, dist, boyut=hex_boyut)
     icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
     if hx is not None and len(hx) and "nufus" in hx and hx["nufus"].notna().any():
@@ -1508,6 +1520,7 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
         "Jeolojik bağlam ve heyelan duyarlılığı bölge ölçeğidir (1/1M–1/5M, 1 km); ayrıntı için MTA 1/25.000 verisi gerekir.",
         "Geoteknik inceleme adayları ön tespittir; neden ve stabilite sahada, gerekirse sondaj ve analizle belirlenir.",
         VS30_NOT,
+        SONDAJ_NOT,
         "Nüfus modellenmiş bir dağılımdır (Meta/CIESIN HRSL veya WorldPop); resmî kayıt (TÜİK ADNKS) yerine geçmez.",
     ]
     b.append(("Atıflar ve sınırlar", "<h3>Veri kaynakları</h3><ul>" + "".join(f"<li>{_html.escape(a)}</li>" for a in atiflar)
@@ -1771,4 +1784,160 @@ def zemin_harita(alan, yer, dist, zemin=None):
         grp.explore(m=m, color=TBDY_RENK.get(sinif, "#888"), style_kwds={"fillOpacity": 0.55, "weight": 0.5},
                     name=f"{sinif} (Vs30≈{int(grp['vs30_ort'].iloc[0])} m/s)")
     folium.LayerControl().add_to(m)
+    return m
+
+
+
+# ================================================================ SONDAJ VERİSİ
+# Kullanıcının etüt raporlarından SPT verisi. TBDY 2018 Tablo 16.1: (N60)30 > 50 → ZC, 15–50 → ZD, < 15 → ZE.
+# (N60)30 = Σh_i / Σ(h_i / N60,i)  (üst 30 m, harmonik ortalama). ZA/ZB kaya sınıfları SPT ile belirlenmez (Vs gerekir).
+SONDAJ_SUTUN = ["kuyu", "enlem", "boylam", "derinlik_m", "N", "zemin", "yass_m", "CE", "CB", "CS", "CR"]
+SONDAJ_NOT = ("(N60)30 TBDY 2018 harmonik ortalamasıyla hesaplanır; 30 m'den sığ kuyularda son ölçüm 30 m'ye uzatılmış "
+              "kabul edilir. Düzeltme katsayısı verilmeyen ölçümlerde katsayı 1 alınır. Kaya sınıfları (ZA/ZB) ve ZF "
+              "SPT ile belirlenemez; sınıflama raporun kendi değerlendirmesinin yerine geçmez.")
+
+
+def sondaj_sablon(alan):
+    """Doldurulacak sondaj şablonunu Drive'a yazar: veri/<alan>/<alan>_sondaj.csv (örnek satırlarla)."""
+    yol = f"{VERI}/{alan}/{alan}_sondaj.csv"
+    os.makedirs(os.path.dirname(yol), exist_ok=True)
+    if os.path.exists(yol):
+        print("Şablon zaten var:", yol)
+        return yol
+    ornek = pd.DataFrame([
+        ["SK-1", 37.88120, 41.13510, 1.5, 12, "CL", 6.0, 1.0, 1.0, 1.2, 0.75],
+        ["SK-1", 37.88120, 41.13510, 3.0, 16, "CL", 6.0, 1.0, 1.0, 1.2, 0.85],
+        ["SK-1", 37.88120, 41.13510, 4.5, 12, "CL", 6.0, 1.0, 1.0, 1.2, 0.95],
+    ], columns=SONDAJ_SUTUN)
+    ornek.to_csv(yol, index=False, encoding="utf-8-sig")
+    print("Şablon yazıldı:", yol)
+    print("Her satır bir SPT deneyidir. N: arazideki ham darbe sayısı (son 30 cm). yass_m: kuyudaki yeraltı suyu derinliği.")
+    print("CE/CB/CS/CR: raporda varsa düzeltme katsayıları; yoksa boş bırakın (1 alınır). Örnek satırları silip kendi verinizi girin.")
+    return yol
+
+
+def _n6030(d):
+    """Tek kuyunun derinlik–N60 tablosundan (N60)30 (TBDY harmonik ortalama, üst 30 m)."""
+    d = d.sort_values("derinlik_m")
+    z = d["derinlik_m"].to_numpy(float)
+    n = np.clip(d["N60"].to_numpy(float), 1, None)
+    sinirlar = np.concatenate([[0], (z[:-1] + z[1:]) / 2, [30.0]])     # her deney kendi orta noktasına kadar temsil
+    sinirlar = np.clip(sinirlar, 0, 30)
+    h = np.diff(sinirlar)
+    gecerli = h > 0
+    return float(h[gecerli].sum() / (h[gecerli] / n[gecerli]).sum()) if gecerli.any() else np.nan
+
+
+def _tbdy_spt(n30):
+    if np.isnan(n30):
+        return "?"
+    return "ZC" if n30 > 50 else ("ZD" if n30 >= 15 else "ZE")
+
+
+def sondaj(alan, yer=None, dist=None, yol=None, grafik=True):
+    """Sondaj tablosunu okur; kuyu başına (N60)30, TBDY sınıfı, YASS; Vs30 ön tahminiyle karşılaştırır.
+
+    yol: CSV veya Excel (varsayılan veri/<alan>/<alan>_sondaj.csv). → kuyu GeoDataFrame
+    """
+    yol = yol or f"{VERI}/{alan}/{alan}_sondaj.csv"
+    if not os.path.exists(yol):
+        raise FileNotFoundError(f"Sondaj dosyası yok: {yol} — önce ka.sondaj_sablon('{alan}') ile şablon oluşturun.")
+    t = pd.read_excel(yol) if yol.lower().endswith((".xlsx", ".xls")) else pd.read_csv(yol)
+    t.columns = [str(c).strip() for c in t.columns]
+    eksik = [c for c in ["kuyu", "enlem", "boylam", "derinlik_m", "N"] if c not in t.columns]
+    if eksik:
+        raise ValueError(f"Eksik sütun: {eksik}. Beklenen: {SONDAJ_SUTUN}")
+    for c in ["CE", "CB", "CS", "CR"]:
+        t[c] = pd.to_numeric(t[c], errors="coerce").fillna(1.0) if c in t.columns else 1.0
+    t["N"] = pd.to_numeric(t["N"], errors="coerce")
+    t = t.dropna(subset=["N", "derinlik_m"])
+    t["N60"] = (t["N"] * t["CE"] * t["CB"] * t["CS"] * t["CR"]).round(1)
+
+    satirlar = []
+    for kuyu, d in t.groupby("kuyu"):
+        n30 = _n6030(d)
+        satirlar.append({"kuyu": kuyu, "enlem": d["enlem"].iloc[0], "boylam": d["boylam"].iloc[0],
+                         "deney": len(d), "son_derinlik_m": d["derinlik_m"].max(),
+                         "yass_m": pd.to_numeric(d.get("yass_m", pd.Series([np.nan])), errors="coerce").min(),
+                         "N60_min": d["N60"].min(), "N60_ort": round(d["N60"].mean(), 1),
+                         "N60_30": round(n30, 1), "tbdy_spt": _tbdy_spt(n30),
+                         "sinira_yakin": bool(any(abs(n30 - e) <= 0.1 * e for e in (15, 50))) if not np.isnan(n30) else False,
+                         "zemin": ", ".join(sorted(set(map(str, d.get("zemin", pd.Series(["?"])).dropna()))))})
+    k = gpd.GeoDataFrame(satirlar, geometry=gpd.points_from_xy([r["boylam"] for r in satirlar],
+                                                               [r["enlem"] for r in satirlar]), crs=4326)
+    if yer is not None and dist is not None:
+        try:
+            import io as _i, contextlib as _c
+            with _c.redirect_stdout(_i.StringIO()):
+                zs, _ = vs30(alan, yer, dist)
+            j = gpd.sjoin(k, zs[["sinif", "vs30_ort", "geometry"]], predicate="within", how="left")
+            k["tbdy_vs30_on"] = j.groupby(level=0)["sinif"].first().reindex(k.index).values
+            k["uyum"] = np.where(k["tbdy_vs30_on"].isna(), "alan dışı",
+                                 np.where(k["tbdy_vs30_on"] == k["tbdy_spt"], "uyumlu", "farklı"))
+        except Exception as ex:
+            print("Vs30 karşılaştırması yapılamadı:", type(ex).__name__)
+    print(f"{len(k)} kuyu, {len(t)} SPT deneyi | {SONDAJ_NOT}")
+    if k["sinira_yakin"].any():
+        print("⚠ Sınıf sınırına ±%10 yakın kuyular:", ", ".join(k.loc[k["sinira_yakin"], "kuyu"].astype(str)),
+              "— sınıf Vs ölçümü (MASW, kuyu içi sismik) ile doğrulanmalı.")
+    if "uyum" in k.columns:
+        u = k["uyum"].value_counts().to_dict()
+        print("Vs30 ön tahmini ile SPT sınıfı:", ", ".join(f"{a} {b}" for a, b in u.items()),
+              "— farklılık, topoğrafik tahminin bu alandaki sınırını gösterir; SPT esas alınır.")
+    k.attrs["deneyler"] = t
+    k.to_file(f"{_ck(alan, 'qgis')}/{alan}_sondaj.geojson", driver="GeoJSON")
+    k.drop(columns="geometry").to_csv(f"{_ck(alan, 'tablo')}/{alan}_sondaj_ozet.csv", index=False, encoding="utf-8-sig")
+    if grafik:
+        _spt_grafik(alan, t, k)
+    return k
+
+
+def _spt_grafik(alan, t, k, onizleme=True):
+    """Kuyu başına derinlik–N60 profili (SVG/PNG): tasarım değil, mühendislik grafiği."""
+    kuyular = list(k["kuyu"])
+    n = len(kuyular)
+    fig = Figure(figsize=(2.2 * n + 0.8, 5.2), facecolor="white")
+    zmax = max(30, float(t["derinlik_m"].max()) + 1.5)
+    for i, ku in enumerate(kuyular):
+        ax = fig.add_axes([0.08 + i * (0.9 / n), 0.1, 0.9 / n - 0.03, 0.8])
+        d = t[t["kuyu"] == ku].sort_values("derinlik_m")
+        ax.plot(d["N60"], d["derinlik_m"], "-o", color="#1a1a1a", ms=3, lw=0.9)
+        for esik, ad in ((15, "ZE|ZD"), (50, "ZD|ZC")):
+            ax.axvline(esik, color="#d7263d", lw=0.6, ls="--")
+            ax.text(esik, zmax * 0.99, ad, fontsize=6, color="#d7263d", ha="center", va="bottom")
+        y = k.loc[k["kuyu"] == ku, "yass_m"].iloc[0]
+        if pd.notna(y):
+            ax.axhline(y, color="#3182ce", lw=0.8)
+            ax.text(ax.get_xlim()[1] if ax.get_xlim()[1] > 0 else 1, y, " YASS", fontsize=6, color="#3182ce", va="bottom", ha="right")
+        ax.axhspan(0, 30, color="#f3f1ec", zorder=-1)
+        r = k[k["kuyu"] == ku].iloc[0]
+        ax.set_title(f"{ku}\n(N60)30={r['N60_30']} → {r['tbdy_spt']}", fontsize=8)
+        ax.set_ylim(zmax, 0)
+        ax.set_xlim(0, max(60, float(d["N60"].max()) * 1.1))
+        ax.set_xlabel("N60", fontsize=7)
+        if i == 0:
+            ax.set_ylabel("Derinlik (m)", fontsize=7)
+        ax.tick_params(labelsize=6)
+        ax.grid(True, lw=0.3, color="#ddd")
+    ad = f"{_ck(alan, 'tablo')}/{alan}_spt_profil"
+    fig.savefig(ad + ".svg")
+    fig.savefig(ad + ".png", dpi=200)
+    print("SPT profili:", ad + ".svg | .png")
+    if onizleme:
+        try:
+            from IPython.display import Image, display
+            display(Image(ad + ".png", width=min(900, 200 * n + 100)))
+        except Exception:
+            pass
+
+
+def sondaj_harita(alan, yer, dist, kuyular=None):
+    """Kuyuları TBDY ön zemin sınıfı haritası üstünde gösterir."""
+    kuyular = kuyular if kuyular is not None else sondaj(alan, yer, dist, grafik=False)
+    m = zemin_harita(alan, yer, dist)
+    renk = {"ZC": TBDY_RENK["ZC"], "ZD": TBDY_RENK["ZD"], "ZE": TBDY_RENK["ZE"]}
+    for _, r in kuyular.iterrows():
+        folium.CircleMarker((r.geometry.y, r.geometry.x), radius=7, color="#1a1a1a", weight=1.5,
+                            fill=True, fill_color=renk.get(r["tbdy_spt"], "#888"), fill_opacity=1,
+                            tooltip=f"{r['kuyu']}: (N60)30={r['N60_30']} → {r['tbdy_spt']} | YASS {r['yass_m']} m").add_to(m)
     return m
