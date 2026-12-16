@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.7.1"
+SURUM = "0.7.2"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -293,8 +293,11 @@ def ozet(alan, yer, dist, katmanlar=None):
 
 
 # ---------------------------------------------------------------- çıktılar
-def harita(alan, yer, dist, katmanlar=None):
-    """Katmanlı etkileşimli harita (altlık: açık gri / uydu)."""
+def harita(alan, yer, dist, katmanlar=None, egim_esik=None):
+    """Katmanlı etkileşimli harita (altlık: açık gri / uydu).
+
+    egim_esik: ör. 15 → eğimi 15°'den büyük DEM hücrelerini kırmızı noktalarla gösterir.
+    """
     katmanlar = katmanlar or VARSAYILAN
     m = folium.Map(location=konum(yer), zoom_start=14, tiles=None)
     for ad, url in ALTLIKLAR.items():
@@ -310,6 +313,10 @@ def harita(alan, yer, dist, katmanlar=None):
                     parca.explore(m=m, color=YOL_RENK[s], name=f"yol: {s} ({len(parca)})")
         else:
             gdf.explore(m=m, color=RENK[k], name=f"{k} ({len(gdf)})")
+    if egim_esik:
+        d = dik_alanlar(alan, yer, dist, egim_esik)
+        if len(d):
+            d.explore(m=m, color="#e00000", marker_kwds={"radius": 3}, name=f"eğim > {egim_esik}° ({len(d)})")
     folium.LayerControl().add_to(m)
     return m
 
@@ -683,3 +690,14 @@ def _topo_ciz(ax, alan, yer, dist, olcek, renk=None):
         cs2 = ax.contour(X, Y, zd, levels=ana, colors=koyu, linewidths=0.5 * olcek, zorder=0.6)
         cs2.set_gid("egri_ana")
     print(f"Eğri aralığı: {aralik} m (ana eğri {aralik*5} m) | rölyef abartması ×{ve:.1f}")
+
+
+def dik_alanlar(alan, yer, dist, esik=15):
+    """Eğimi eşikten büyük DEM hücrelerinin merkezleri (EPSG:4326 noktalar, eğim derecesiyle)."""
+    z, x0, y0, res = _dem_kare(alan, yer, dist)
+    e = egim(z, res)
+    r, c = np.where(e > esik)
+    _, _, crs = dem(alan, yer, dist)
+    g = gpd.GeoDataFrame({"egim_derece": np.round(e[r, c], 1), "kot_m": np.round(z[r, c], 1)},
+                         geometry=gpd.points_from_xy(x0 + (c + 0.5) * res, y0 - (r + 0.5) * res), crs=crs)
+    return g.to_crs(4326)

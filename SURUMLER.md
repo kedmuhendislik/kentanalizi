@@ -1,5 +1,8 @@
 # Sürümler
 
+## 0.7.2
+- `harita(..., egim_esik=15)`: dik eğimli hücreler haritada; `dik_alanlar()`
+
 ## 0.7.1
 - Topografya uyarısı: Copernicus yüzey modelidir (DSM), kentte bina/dolgu etkisi
 
