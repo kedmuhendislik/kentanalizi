@@ -1,0 +1,24 @@
+# Sürümler
+
+## 0.5 — 16.12.2026
+- GitHub'a taşındı; Colab her açılışta güncel kodu çeker
+- Yol ağı sınıflandı: arter, cadde, sokak, servis, yaya (`km_km2` yoğunluk sütunu)
+- Yeni katman: `kapali` (askeri, cezaevi vb.)
+- Otomatik uyarılar: boş katman, nokta ağırlıklı katmanda alan güvenilmezliği, 50 ha üstü tek parça sanayi/kapalı poligon (yerleşke şüphesi)
+- Haritaya ve dışa aktarıma OSM atfı eklendi
+- `durum()` fonksiyonu
+
+## 0.4.1
+- Çalışma alanı daire değil kare (36 km² @ 3000 m); poligonlar alana kırpılıyor
+
+## 0.4
+- Yer adıyla arama, 4 yeni katman, `ozet()`, `disa_aktar()`, `yenile()`
+
+## 0.3
+- Esri altlıkları (açık gri, uydu); CartoDB ve OSM karoları kaldırıldı
+
+## 0.2
+- Sunucu zaman aşımı ve hız sınırı ayarları
+
+## 0.1
+- İlk sürüm: katman indirme, Drive önbelleği, etkileşimli harita
