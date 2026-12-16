@@ -11,8 +11,10 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.21.2"
+SURUM = "0.21.3"
 
+if int(ox.__version__.split(".")[0]) < 2:
+    raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
 ox.settings.overpass_rate_limit = False

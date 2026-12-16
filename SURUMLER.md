@@ -1,5 +1,8 @@
 # Sürümler
 
+## 0.21.3 — sağlamlaştırma
+- OSMnx 1.x yüklüyse açık uyarı (sistem 2.x API'sine göre yazıldı)
+
 ## 0.21.2 — sağlamlaştırma
 - Sondaj, laboratuvar ve çökme tabloları Türkçe Excel CSV'lerini okur (; ayırıcı, virgüllü ondalık, Windows-1254); Excel (.xlsx) da desteklenir
 - Zemin haritasında eksik Vs30 değeri hata vermez
