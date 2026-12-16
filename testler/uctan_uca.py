@@ -99,8 +99,7 @@ ADIMLAR += [
     ("poster_A3_bosluk", lambda: ka.poster(A, Y, R, "monokrom", "A3", renk="#1d4e89", kenar=0.05, ust_bosluk=0.25, onizleme=False)),
     ("katmanli", lambda: ka.katmanli(A, Y, R, ("su", "yesil", "yol", "aday"), onizleme=False)),
 ]
-if hasattr(ka, "kutle"):
-    ADIMLAR.append(("kutle", lambda: ka.kutle(A, Y, R, format="kare", onizleme=False)))
+ADIMLAR.append(("kutle", lambda: ka.kutle(A, Y, R, format="kare", vurgu=["x"], onizleme=False)))
 ADIMLAR.append(("rapor", lambda: ka.rapor(A, Y, R, esik=8, su_m=400)))
 
 hatalar = []

@@ -1,5 +1,9 @@
 # Sürümler
 
+## 0.15
+- `kutle()`: 3D bina kütlesi posteri (izometrik prizmalar, ışıklı cepheler, zemin yolları, adla vurgulama); yükseklik OSM height > kat sayısı > taban alanından tahmin; kaynak oranı raporlanır
+- Bina katmanı artık `building:levels` ve `height` etiketlerini de saklar
+
 ## 0.14
 - Nüfus: önce Meta/CIESIN HRSL (AWS, bulut-optimize, yalnız alan penceresi), olmazsa WorldPop ülke dosyası — Colab'dan WorldPop erişim sorununa çözüm
 - `hex_harita()`: boş/sabit sütunlarda hata vermez

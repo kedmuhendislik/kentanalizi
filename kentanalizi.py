@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.14"
+SURUM = "0.15"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -203,6 +203,8 @@ def _indir_katman(yer, dist, katman, yol):
         else:
             gdf = _indir(lambda: ox.features_from_point(merkez, tags=KATMANLAR[katman], dist=dist)).reset_index()
             sutunlar = ["geometry", "name"] + list(KATMANLAR[katman])
+            if katman == "bina":
+                sutunlar += ["building:levels", "height", "amenity"]
     except RuntimeError:
         print("  veri yok ya da sunucular yanıt vermedi:", katman)
         return _bos()
@@ -1419,3 +1421,143 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
     except Exception:
         pass
     return yol
+
+
+
+# ================================================================ 3D KÜTLE POSTERİ
+# Binalar eğik izometrik prizmalar olarak 2D vektöre çizilir (3D program gerekmez).
+# Yükseklik: OSM height > building:levels × kat yüksekliği > taban alanına göre tahmin.
+from matplotlib.collections import PolyCollection
+
+
+def _bina_yukseklik(g, kat_m=3.0):
+    def sayi(v):
+        try:
+            return float(str(v).split(";")[0].replace("m", "").strip())
+        except Exception:
+            return np.nan
+    h = g["height"].map(sayi) if "height" in g.columns else pd.Series(np.nan, index=g.index)
+    k = g["building:levels"].map(sayi) * kat_m if "building:levels" in g.columns else pd.Series(np.nan, index=g.index)
+    a = g.area
+    tahmin = np.select([a < 80, a < 250, a < 700, a < 2000], [kat_m * 1, kat_m * 3, kat_m * 5, kat_m * 6], kat_m * 4)
+    y = h.fillna(k).fillna(pd.Series(tahmin, index=g.index))
+    kaynak = np.where(h.notna(), "osm_yukseklik", np.where(k.notna(), "osm_kat", "tahmin"))
+    return y.clip(lower=2.5), kaynak
+
+
+def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3.0,
+          vurgu=None, vurgu_renk="#1f5f8b", zemin="#e9e8e4", onizleme=True):
+    """3D bina kütlesi posteri (Paris/Soho tarzı beyaz kütleler).
+
+    aci   : görüş açısı (derece, kuzeye göre döndürme)
+    egim  : zemin basıklığı (1 = tepeden, küçüldükçe daha eğik)
+    abart : yükseklik abartması (görsel)
+    vurgu : renkle öne çıkarılacak bina adları listesi (OSM 'name' içinde arama)
+    Not: Batman'da OSM'de kat bilgisi çoğu binada yoktur; yükseklikler taban alanından tahmin edilir.
+    """
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+    merkez = konum(yer)
+    utm = gpd.GeoSeries(gpd.points_from_xy([merkez[1]], [merkez[0]]), crs=4326).estimate_utm_crs()
+    cx, cy = gpd.GeoSeries(gpd.points_from_xy([merkez[1]], [merkez[0]]), crs=4326).to_crs(utm).iloc[0].coords[0]
+    kare = box(cx - dist, cy - dist, cx + dist, cy + dist)
+
+    b = getir(alan, yer, dist, "bina")
+    b = b[b.geom_type.isin(["Polygon", "MultiPolygon"])].to_crs(utm).clip(kare)
+    b = b.explode(index_parts=False)
+    b = b[b.geom_type == "Polygon"]
+    if not len(b):
+        raise RuntimeError("Bina verisi yok")
+    yuk, kaynak = _bina_yukseklik(b, kat_m)
+    b = b.assign(yuk=yuk.values * abart, kaynak=kaynak)
+    print(f"{len(b)} bina | yükseklik kaynağı: " + ", ".join(f"{k} %{v*100:.0f}" for k, v in
+                                                          b["kaynak"].value_counts(normalize=True).items()))
+
+    t = math.radians(aci)
+    ct, st = math.cos(t), math.sin(t)
+    zk = math.sqrt(max(1 - egim ** 2, 0.05))
+
+    def ekran(x, y, z=0.0):
+        xr = (x - cx) * ct - (y - cy) * st
+        yr = (x - cx) * st + (y - cy) * ct
+        return xr, yr * egim + z * zk, yr
+
+    # sıralama: uzaktan yakına (yr büyükten küçüğe)
+    b["derinlik"] = [ekran(*g.centroid.coords[0])[2] for g in b.geometry]
+    b = b.sort_values("derinlik", ascending=False)
+
+    ad_vurgu = [v.lower() for v in (vurgu or [])]
+    yuzler, renkler = [], []
+    for g, hh, ad in zip(b.geometry, b["yuk"], b.get("name", pd.Series([None] * len(b), index=b.index))):
+        dis = list(g.exterior.coords)
+        if g.exterior.is_ccw is False:
+            dis = dis[::-1]
+        vur = isinstance(ad, str) and any(v in ad.lower() for v in ad_vurgu)
+        duvarlar = []
+        for (x1, y1), (x2, y2) in zip(dis[:-1], dis[1:]):
+            nx_, ny_ = (y2 - y1), -(x2 - x1)                     # dış normal
+            nyr = nx_ * st + ny_ * ct
+            if nyr >= 0:
+                continue                                         # izleyiciye dönük değil
+            nxr = nx_ * ct - ny_ * st
+            p1, p2 = ekran(x1, y1), ekran(x2, y2)
+            q2, q1 = ekran(x2, y2, hh), ekran(x1, y1, hh)
+            isik = 0.5 + 0.5 * (-nxr / (math.hypot(nxr, nyr) or 1))
+            duvarlar.append(([p1[:2], p2[:2], q2[:2], q1[:2]], isik))
+        for poly, isik in duvarlar:
+            yuzler.append(poly)
+            renkler.append(_karis(vurgu_renk if vur else "#bdbcb7", "#ffffff" if not vur else "#9cc3dc", 0.15 + 0.55 * isik))
+        yuzler.append([ekran(x, y, hh)[:2] for x, y in dis])
+        renkler.append(_karis(vurgu_renk, "#ffffff", 0.35) if vur else "#fbfbfa")
+
+    fig = Figure(figsize=(win, hin), facecolor=zemin)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_facecolor(zemin)
+    ax.axis("off")
+
+    y = getir(alan, yer, dist, "yol")
+    if len(y):
+        y = y[y["sinif"].isin(["arter", "cadde", "sokak"])].to_crs(utm).clip(kare)
+        segs, lws = [], []
+        gen = {"arter": 2.2, "cadde": 1.4, "sokak": 0.7}
+        for geom, sinif in zip(y.geometry, y["sinif"]):
+            for part in getattr(geom, "geoms", [geom]):
+                segs.append([ekran(x, yy)[:2] for x, yy in part.coords])
+                lws.append(gen[sinif] * olcek)
+        lc = LineCollection(segs, colors="#9a9994", linewidths=lws, zorder=1, capstyle="round")
+        lc.set_gid("zemin_yol")
+        ax.add_collection(lc)
+
+    pc = PolyCollection(yuzler, facecolors=renkler, edgecolors="#7d7c77", linewidths=0.12 * olcek, zorder=2)
+    pc.set_gid("binalar")
+    ax.add_collection(pc)
+
+    kose = [ekran(x, yy) for x, yy in [(cx - dist, cy - dist), (cx + dist, cy - dist), (cx + dist, cy + dist), (cx - dist, cy + dist)]]
+    xs, ys = [k[0] for k in kose], [k[1] for k in kose]
+    gx, gy = (max(xs) - min(xs)), (max(ys) - min(ys)) + b["yuk"].max() * zk
+    oran = win / hin
+    if gx / gy > oran:      # formatı doldurmak için kırp
+        gx = gy * oran
+    else:
+        gy = gx / oran
+    mx, my = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+    ax.set_xlim(mx - gx * 0.45, mx + gx * 0.45)
+    ax.set_ylim(my - gy * 0.45, my + gy * 0.45)
+    ax.set_aspect("equal")
+    tt = fig.text(0.985, 0.008, ATIF + " | yükseklikler kısmen tahmindir", ha="right", va="bottom",
+                  fontsize=3.0 * olcek, color="#77746d")
+    tt.set_gid("atif")
+
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_kutle_{format}"
+    for uz in ("svg", "pdf"):
+        fig.savefig(f"{ad}.{uz}", facecolor=zemin)
+    fig.savefig(f"{ad}.png", dpi=300, facecolor=zemin)
+    print("Kütle posteri:", ad + ".svg | .pdf | .png")
+    if onizleme:
+        try:
+            from IPython.display import Image, display
+            display(Image(f"{ad}.png", width=300))
+        except Exception:
+            pass
+    return ad
