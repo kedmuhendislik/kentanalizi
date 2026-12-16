@@ -1,5 +1,10 @@
 # Sürümler
 
+## 0.21
+- Çökme (obruk) inceleme önceliği: `obruk_sablon()`, `obruk()`, `obruk_harita()`; OSM `natural=sinkhole` katmanı
+- Yöntem: bilinen çökme noktalarından geçen KB (315°) doğrultulu koridor; su yapılarına yakın kesimler "yüksek" öncelik. Tespit değil inceleme önceliği (obruk ağızları 1–1,5 m, 30 m DEM ile görülmez)
+- Kaynaklar: Eren ve diğ. (2012); Törk, Kürçer ve Akgöz (2012, MTA); Alpaslan ve diğ. (2017)
+
 ## 0.20
 - Şişme potansiyeli modülü: `sisme()` (7 niteliksel sınıflama, 5 ampirik bağıntı, uzlaşı; ödometre ölçümü varsa esas), `lab_sablon()` (örnek: Batman kent merkezi 6 kuyu); rapora bölüm
 - Kaynak ve doğrulama: Tutuş, Akgül ve Alpaslan (2021). Makalenin ortalama parametreleriyle niteliksel sınıflar Çizelge 8 ile birebir; ampirik aralık %2,1–7,0 (makale %1,90–6,68)

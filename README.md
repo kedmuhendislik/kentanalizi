@@ -59,6 +59,7 @@ ka.harita(ALAN, YER, R)
 | `sondaj(alan, yer, dist)` | SPT → (N60)30, TBDY sınıfı, YASS, Vs30 tahminiyle karşılaştırma, profil grafiği |
 | `sondaj_harita(alan, yer, dist)` | Kuyular zemin sınıfı haritası üstünde |
 | `lab_sablon(alan)` / `sisme(veri)` | Kil şişme potansiyeli: 7 sınıflama + 5 ampirik bağıntı + uzlaşı (Tutuş ve diğ. 2021) |
+| `obruk_sablon(alan)` / `obruk(...)` / `obruk_harita(...)` | Çökme inceleme önceliği (bilinen noktalar + KB doğrultulu koridor + su yakınlığı) |
 | `adaylar(alan, yer, dist, esik, su_m, yapi_m)` | Geoteknik inceleme adayı bölgeler (eğimli + su yapısına ve yapılaşmaya yakın) |
 | `hekzagon(alan, yer, dist, boyut)` | Altıgen hücre başına nüfus, hizmet, yeşil, eğim, aday göstergeleri |
 | `hex_harita(hx, sutun)` | Gösterge haritası |

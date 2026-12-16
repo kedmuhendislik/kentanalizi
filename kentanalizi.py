@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.20"
+SURUM = "0.21"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -107,11 +107,12 @@ KATMANLAR = {
     "tarim":     {"landuse": ["farmland", "orchard", "vineyard", "meadow"]},
     "ibadet":    {"amenity": ["place_of_worship"]},
     "kapali":    {"landuse": ["military"], "military": True, "amenity": ["prison"]},
+    "obruk":     {"natural": ["sinkhole"]},
 }
 RENK = {"bina": "#b08d57", "okul": "#2b6cb0", "saglik": "#c53030", "yesil": "#2f855a",
         "su": "#3182ce", "toplanma": "#d69e2e", "demiryolu": "#1a202c", "sanayi": "#805ad5",
-        "tarim": "#b7791f", "ibadet": "#319795", "kapali": "#4a5568"}
-VARSAYILAN = ["yol"] + [k for k in KATMANLAR if k != "bina"]
+        "tarim": "#b7791f", "ibadet": "#319795", "kapali": "#4a5568", "obruk": "#6b2c91"}
+VARSAYILAN = ["yol"] + [k for k in KATMANLAR if k not in ("bina", "obruk")]
 
 # Yol hiyerarşisi (OSM highway etiketinden)
 YOL_SINIFLARI = {
@@ -1492,6 +1493,11 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
         b.append(("4d. Şişme potansiyeli", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
                   + _tablo_html(ss[[c for c in cols if ss is not None and c in ss.columns]] if ss is not None else None)))
 
+    if os.path.exists(f"{VERI}/{alan}/{alan}_obruk.csv"):
+        ob, t, h = _yakala(obruk, alan, yer, dist)
+        b.append(("4e. Çökme (obruk) inceleme önceliği", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
+                  + _tablo_html(ob)))
+
     hx, t, h = _yakala(hekzagon, alan, yer, dist, boyut=hex_boyut)
     icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
     if hx is not None and len(hx) and "nufus" in hx and hx["nufus"].notna().any():
@@ -1520,7 +1526,7 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
         if figurler:
             b.append(("6. Görseller", "<div class='galeri'>" + "".join(figurler) + "</div>"))
 
-    atiflar = [ATIF, DEM_ATIF, JEO_ATIF, NASA_ATIF, NUFUS_ATIF, VS30_ATIF, "Şişme yöntemleri: " + SISME_KAYNAK, "Uydu altlığı (yalnız analizde): Esri"]
+    atiflar = [ATIF, DEM_ATIF, JEO_ATIF, NASA_ATIF, NUFUS_ATIF, VS30_ATIF, "Şişme yöntemleri: " + SISME_KAYNAK, "Çökme: " + OBRUK_KAYNAK, "Uydu altlığı (yalnız analizde): Esri"]
     siniri = [
         "OSM verisi gönüllü katkıyla oluşur; eksik katmanlar uyarılarda belirtilmiştir.",
         DEM_NOT,
@@ -1529,6 +1535,7 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
         VS30_NOT,
         SONDAJ_NOT,
         SISME_NOT,
+        OBRUK_NOT,
         "Nüfus modellenmiş bir dağılımdır (Meta/CIESIN HRSL veya WorldPop); resmî kayıt (TÜİK ADNKS) yerine geçmez.",
     ]
     b.append(("Atıflar ve sınırlar", "<h3>Veri kaynakları</h3><ul>" + "".join(f"<li>{_html.escape(a)}</li>" for a in atiflar)
@@ -2065,3 +2072,107 @@ def lab_sablon(alan):
     ornek.to_csv(yol, index=False, encoding="utf-8-sig")
     print("Şablon yazıldı (örnek: Batman kent merkezi, Tutuş ve diğ. 2021):", yol)
     return yol
+
+
+
+# ================================================================ ÇÖKME / OBRUK İNCELEME ÖNCELİĞİ
+# Kaynaklar: Eren ve diğ. (2012) Batman Üniv. Yaşam Bil. Derg. 1(2); Törk, Kürçer ve Akgöz (2012) 65. Türkiye
+# Jeoloji Kurultayı; Alpaslan ve diğ. (2017) European Journal of Technic 7(1):8–20.
+# Bulgular: Esentepe (Gültepe) çukuru fay zonu + litolojik dokanak üzerinde; çökmeler KB (≈K40–50B) doğrultulu
+# dizilir; mekanizma: fay zonunda ezilmiş kayaçtaki jips/kaliş/karbonat merceklerinin yeraltı suyuyla erimesi.
+# Obruk ağızları 1–1,5 m'dir; 30 m DEM ile tespit edilemez → yöntem tespit değil, inceleme önceliğidir.
+OBRUK_SUTUN = ["ad", "enlem", "boylam", "kaynak", "kesinlik_m", "not"]
+OBRUK_KAYNAK = ("Eren ve diğ. (2012); Törk, Kürçer ve Akgöz (2012, MTA); Alpaslan ve diğ. (2017, Eur. J. Technic 7(1))")
+OBRUK_NOT = ("Çökme inceleme önceliği bir tehlike haritası değildir: bilinen çökme noktalarından geçen KB doğrultulu "
+             "koridor, su yapılarına yakınlık ve (varsa) çözünür birim bilgisiyle yapılan ön değerlendirmedir. "
+             "Kesin değerlendirme için jeofizik (ERT/VES), sondaj ve jeolojik haritalama gerekir.")
+
+
+def obruk_sablon(alan):
+    """Bilinen çökme noktaları şablonu: veri/<alan>/<alan>_obruk.csv (koordinatlar kullanıcıdan)."""
+    yol = f"{VERI}/{alan}/{alan}_obruk.csv"
+    os.makedirs(os.path.dirname(yol), exist_ok=True)
+    if os.path.exists(yol):
+        print("Şablon zaten var:", yol)
+        return yol
+    pd.DataFrame(columns=OBRUK_SUTUN).to_csv(yol, index=False, encoding="utf-8-sig")
+    print("Şablon yazıldı:", yol)
+    print("Her satır bir çökme noktası: ad, enlem, boylam, kaynak (gözlem/makale/haber), kesinlik_m (konum belirsizliği), not.")
+    return yol
+
+
+def _cokme_noktalari(alan, yer, dist):
+    parcalar = []
+    f = f"{VERI}/{alan}/{alan}_obruk.csv"
+    if os.path.exists(f):
+        t = pd.read_csv(f).dropna(subset=["enlem", "boylam"])
+        if len(t):
+            parcalar.append(gpd.GeoDataFrame(t, geometry=gpd.points_from_xy(t["boylam"], t["enlem"]), crs=4326))
+    try:
+        o = getir(alan, yer, dist, "obruk")
+        if len(o):
+            o = o.copy()
+            o["geometry"] = o.geometry.representative_point()
+            o["ad"] = o.get("name", "OSM obruk")
+            o["kaynak"] = "OSM natural=sinkhole"
+            parcalar.append(o[["ad", "kaynak", "geometry"]])
+    except Exception:
+        pass
+    if not parcalar:
+        return _bos()
+    return gpd.GeoDataFrame(pd.concat(parcalar, ignore_index=True), crs=4326)
+
+
+def obruk(alan, yer, dist, dogrultu=315, koridor_m=150, uzunluk_m=1500, su_m=250):
+    """Çökme inceleme önceliği bölgeleri → GeoDataFrame (öncelik: yüksek/orta).
+
+    dogrultu  : çökme dizilimi azimutu (derece; KB ≈ 315, kaynaklarda K40–50B)
+    koridor_m : hattın iki yanındaki tampon; uzunluk_m: her noktadan iki yöne hat uzunluğu
+    su_m      : su yapısına bu mesafedeki koridor kesimleri 'yüksek' öncelik
+    """
+    from shapely.geometry import LineString
+    n = _cokme_noktalari(alan, yer, dist)
+    if not len(n):
+        print("Bilinen çökme noktası yok. ka.obruk_sablon(alan) ile şablonu oluşturup koordinatları girin.")
+        return _bos()
+    utm = n.estimate_utm_crs()
+    nu = n.to_crs(utm)
+    a = math.radians(dogrultu)
+    dx, dy = math.sin(a) * uzunluk_m, math.cos(a) * uzunluk_m
+    hatlar = [LineString([(p.x - dx, p.y - dy), (p.x + dx, p.y + dy)]) for p in nu.geometry]
+    koridor = gpd.GeoSeries(hatlar, crs=utm).buffer(koridor_m).union_all() if hasattr(gpd.GeoSeries, "union_all") \
+        else gpd.GeoSeries(hatlar, crs=utm).buffer(koridor_m).unary_union
+    parcalar = [{"oncelik": "orta", "geometry": koridor}]
+    su = getir(alan, yer, dist, "su")
+    if len(su):
+        yakin = _birlesim(su.to_crs(utm).buffer(su_m)).intersection(koridor)
+        if not yakin.is_empty:
+            parcalar = [{"oncelik": "yüksek", "geometry": yakin},
+                        {"oncelik": "orta", "geometry": koridor.difference(yakin)}]
+    z = gpd.GeoDataFrame(parcalar, crs=utm)
+    z["alan_ha"] = (z.area / 1e4).round(1)
+    z = z.to_crs(4326)
+    z.to_file(f"{_ck(alan, 'qgis')}/{alan}_{dist}_obruk_oncelik.geojson", driver="GeoJSON")
+    n.to_file(f"{_ck(alan, 'qgis')}/{alan}_obruk_noktalari.geojson", driver="GeoJSON")
+    print(f"{len(n)} bilinen çökme noktası | doğrultu {dogrultu}° | koridor ±{koridor_m} m | "
+          + ", ".join(f"{r.oncelik} {r.alan_ha} ha" for r in z.itertuples()))
+    print("⚠", OBRUK_NOT)
+    print("Kaynak:", OBRUK_KAYNAK)
+    z.attrs["noktalar"] = n
+    return z
+
+
+def obruk_harita(alan, yer, dist, oncelik=None):
+    """Çökme inceleme önceliği ve bilinen noktalar (uydu altlığı önerilir)."""
+    oncelik = oncelik if oncelik is not None else obruk(alan, yer, dist)
+    m = folium.Map(location=konum(yer), zoom_start=14, tiles=None)
+    for ad, url in ALTLIKLAR.items():
+        folium.TileLayer(url, attr=f"Esri | {ATIF}", name=ad, show=(ad == "Uydu")).add_to(m)
+    renk = {"yüksek": "#b2182b", "orta": "#f4a582"}
+    for o, g in oncelik.groupby("oncelik"):
+        g.explore(m=m, color=renk.get(o, "#999"), style_kwds={"fillOpacity": 0.35, "weight": 1}, name=f"öncelik: {o}")
+    n = oncelik.attrs.get("noktalar")
+    if n is not None and len(n):
+        n.explore(m=m, color="#6b2c91", marker_kwds={"radius": 6}, name="bilinen çökmeler")
+    folium.LayerControl().add_to(m)
+    return m

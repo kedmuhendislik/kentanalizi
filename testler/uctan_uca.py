@@ -88,6 +88,9 @@ pd_rows = [["SK-1", Y[0], Y[1], d, n, "CL", 6.0, 1, 1, 1.2, 1] for d, n in zip([
 import pandas as pd
 pd.DataFrame(pd_rows, columns=ka.SONDAJ_SUTUN).to_csv(f"{ka.VERI}/{A}/{A}_sondaj.csv", index=False)
 
+pd.DataFrame([["Test çökme", Y[0] + 0.002, Y[1] + 0.001, "test", 50, ""]], columns=ka.OBRUK_SUTUN).to_csv(
+    f"{ka.VERI}/{A}/{A}_obruk.csv", index=False)
+
 # ---- testler
 ADIMLAR = [
     ("durum", lambda: ka.durum()),
@@ -104,6 +107,8 @@ ADIMLAR = [
     ("sondaj", lambda: ka.sondaj(A, Y, R)),
     ("sondaj_harita", lambda: ka.sondaj_harita(A, Y, R)),
     ("lab_sablon_sisme", lambda: ka.sisme(ka.lab_sablon(A))),
+    ("obruk", lambda: ka.obruk(A, Y, R)),
+    ("obruk_harita", lambda: ka.obruk_harita(A, Y, R)),
     ("adaylar", lambda: ka.adaylar(A, Y, R, esik=8, su_m=400, yapi_m=100)),
     ("harita_aday", lambda: ka.harita(A, Y, R, ["yol"], aday=ka.adaylar(A, Y, R, esik=8, su_m=400))),
     ("hekzagon", lambda: ka.hekzagon(A, Y, R, boyut=250)),
