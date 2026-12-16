@@ -1,5 +1,11 @@
 # Sürümler
 
+## 0.20
+- Şişme potansiyeli modülü: `sisme()` (7 niteliksel sınıflama, 5 ampirik bağıntı, uzlaşı; ödometre ölçümü varsa esas), `lab_sablon()` (örnek: Batman kent merkezi 6 kuyu); rapora bölüm
+- Kaynak ve doğrulama: Tutuş, Akgül ve Alpaslan (2021). Makalenin ortalama parametreleriyle niteliksel sınıflar Çizelge 8 ile birebir; ampirik aralık %2,1–7,0 (makale %1,90–6,68)
+- Nayak–Christensen bağıntısı özgün biçimiyle; makaledeki dizgi %0,16 verir (makalenin kendi alt sınırının altında)
+- Uyarı: aktiviteden türetilen kil yüzdesi #200'den geçene çok yakınsa (makale verisinde %95/%95) aktivitenin #200 ile hesaplanmış olabileceği bildirilir
+
 ## 0.19
 - Sondaj modülü: `sondaj_sablon()` (Drive'a doldurulacak CSV), `sondaj()` (N60 düzeltmesi, TBDY 2018 (N60)30 harmonik ortalama ve ZC/ZD/ZE sınıfı, YASS, sınıf sınırına yakınlık uyarısı, Vs30 ön tahminiyle uyum), SPT derinlik–N60 profil grafiği, `sondaj_harita()`; rapora "Sondaj verisi" bölümü
 - Örnek etüt raporu (SK-1) ile doğrulandı: (N60)30 = 14,8 → ZE/ZD sınırında; rapor Vs30 = 325 m/s ile ZD vermiş — iki yöntemin birlikte kullanılması gereğinin örneği

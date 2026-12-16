@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.19"
+SURUM = "0.20"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -1485,6 +1485,13 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
             pass
         b.append(("4c. Sondaj verisi (SPT, TBDY 2018)", icerik))
 
+    if os.path.exists(f"{VERI}/{alan}/{alan}_lab.csv"):
+        ss, t, h = _yakala(sisme, f"{VERI}/{alan}/{alan}_lab.csv")
+        cols = ["kuyu", "derinlik_m", "w", "LL", "PI", "ampirik_aralik", "sinif_dagilimi", "uzlasi",
+                "olculen_sisme_yuzde", "karar"]
+        b.append(("4d. Şişme potansiyeli", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
+                  + _tablo_html(ss[[c for c in cols if ss is not None and c in ss.columns]] if ss is not None else None)))
+
     hx, t, h = _yakala(hekzagon, alan, yer, dist, boyut=hex_boyut)
     icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
     if hx is not None and len(hx) and "nufus" in hx and hx["nufus"].notna().any():
@@ -1513,7 +1520,7 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
         if figurler:
             b.append(("6. Görseller", "<div class='galeri'>" + "".join(figurler) + "</div>"))
 
-    atiflar = [ATIF, DEM_ATIF, JEO_ATIF, NASA_ATIF, NUFUS_ATIF, VS30_ATIF, "Uydu altlığı (yalnız analizde): Esri"]
+    atiflar = [ATIF, DEM_ATIF, JEO_ATIF, NASA_ATIF, NUFUS_ATIF, VS30_ATIF, "Şişme yöntemleri: " + SISME_KAYNAK, "Uydu altlığı (yalnız analizde): Esri"]
     siniri = [
         "OSM verisi gönüllü katkıyla oluşur; eksik katmanlar uyarılarda belirtilmiştir.",
         DEM_NOT,
@@ -1521,6 +1528,7 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
         "Geoteknik inceleme adayları ön tespittir; neden ve stabilite sahada, gerekirse sondaj ve analizle belirlenir.",
         VS30_NOT,
         SONDAJ_NOT,
+        SISME_NOT,
         "Nüfus modellenmiş bir dağılımdır (Meta/CIESIN HRSL veya WorldPop); resmî kayıt (TÜİK ADNKS) yerine geçmez.",
     ]
     b.append(("Atıflar ve sınırlar", "<h3>Veri kaynakları</h3><ul>" + "".join(f"<li>{_html.escape(a)}</li>" for a in atiflar)
@@ -1941,3 +1949,119 @@ def sondaj_harita(alan, yer, dist, kuyular=None):
                             fill=True, fill_color=renk.get(r["tbdy_spt"], "#888"), fill_opacity=1,
                             tooltip=f"{r['kuyu']}: (N60)30={r['N60_30']} → {r['tbdy_spt']} | YASS {r['yass_m']} m").add_to(m)
     return m
+
+
+
+# ================================================================ ŞİŞME POTANSİYELİ
+# Kaynak: Tutuş, Akgül ve Alpaslan (2021), "Batman ilindeki şişen zeminlerin jeoteknik özelliklerinin nicel ve
+# nitel yöntemlerle değerlendirilmesi", Konya Müh. Bil. Derg. 9(1), 216–231, doi:10.36306/konjes.754959
+# ve orada derlenen yöntemler. Laboratuvar verisinden çok yöntemli değerlendirme; ödometre ölçümü varsa esas alınır.
+LAB_SUTUN = ["kuyu", "derinlik_m", "w", "LL", "PL", "PI", "kil_yuzde", "aktivite", "gecen200", "SPT",
+             "olculen_sisme_yuzde", "sisme_basinci_kgcm2"]
+SISME_KAYNAK = "Tutuş, Akgül ve Alpaslan (2021), Konya Müh. Bil. Derg. 9(1):216–231"
+SISME_NOT = ("Ampirik bağıntılar kil yüzdesine (<2 µm) çok duyarlıdır. Niteliksel sınıflamalar ve ampirik bağıntılar birbirinden farklı sonuç verebilir; ödometre (şişme yüzdesi ve "
+             "basıncı) deneyi esastır. Nayak ve Christensen bağıntısı özgün biçimiyle (0,00229·PI^1,45·C/w + 6,38) "
+             "kullanılmıştır; kaynak makaledeki dizgi farklıdır.")
+_DERECE = ["düşük", "orta", "yüksek", "çok yüksek"]
+
+
+def _aralik_sinif(v, araliklar):
+    """Örtüşen aralıklarda değeri içeren en yüksek sınıf."""
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return None
+    son = None
+    for (a, b), ad in araliklar:
+        if a <= v <= b:
+            son = ad
+    return son
+
+
+def _sisme_yuzde_sinif(sv):
+    """Şişme yüzdesine göre derece (Seed ve diğ. 1962; Carter ve Bentley 1991)."""
+    if sv is None or np.isnan(sv):
+        return None
+    return "düşük" if sv < 1.5 else "orta" if sv < 5 else "yüksek" if sv < 25 else "çok yüksek"
+
+
+def sisme(veri):
+    """Kil numunelerinin şişme potansiyeli: niteliksel sınıflamalar + ampirik bağıntılar + uzlaşı.
+
+    veri: DataFrame ya da CSV/Excel yolu; sütunlar LAB_SUTUN (zorunlu: w, LL; PI yoksa LL−PL;
+          kil_yuzde yoksa PI/aktivite). → numune başına tablo
+    """
+    t = veri if isinstance(veri, pd.DataFrame) else (
+        pd.read_excel(veri) if str(veri).lower().endswith((".xlsx", ".xls")) else pd.read_csv(veri))
+    t = t.copy()
+    for c in LAB_SUTUN[2:]:
+        t[c] = pd.to_numeric(t[c], errors="coerce") if c in t.columns else np.nan
+    t["PI"] = t["PI"].fillna(t["LL"] - t["PL"])
+    turetildi = t["kil_yuzde"].isna() & t["aktivite"].notna()
+    t["kil_yuzde"] = t["kil_yuzde"].fillna(t["PI"] / t["aktivite"])
+    supheli = turetildi & t["gecen200"].notna() & (t["kil_yuzde"] > 0.85 * t["gecen200"])
+    if supheli.any():
+        print(f"⚠ {int(supheli.sum())} numunede aktiviteden türetilen kil yüzdesi #200'den geçen orana çok yakın "
+              f"(ör. %{t.loc[supheli, 'kil_yuzde'].iloc[0]:.0f} / %{t.loc[supheli, 'gecen200'].iloc[0]:.0f}): aktivite "
+              f"<2 µm kil yüzdesi yerine #200 ile hesaplanmış olabilir. Kil yüzdesine duyarlı bağıntılar (Nayak, Sabtan, "
+              f"Şekercioğlu) şişirilmiş çıkar; hidrometreyle ölçülen kil yüzdesini girin.")
+    t["aktivite"] = t["aktivite"].fillna(t["PI"] / t["kil_yuzde"])
+    w, LL, PI, C, A = t["w"], t["LL"], t["PI"], t["kil_yuzde"], t["aktivite"]
+
+    # ampirik bağıntılar (şişme yüzdesi, %)
+    t["S_vijayvergiya"] = (2.27 + 0.131 * LL - 0.274 * w).round(2)
+    t["S_nayak"] = (0.00229 * PI ** 1.45 * C / w + 6.38).round(2)
+    t["S_acar"] = (0.63 * A ** 1.05 * C ** 0.58).round(2)
+    t["S_sekercioglu"] = (3.6e-5 * A ** 2.44 * C ** 3.44).round(2)
+    t["S_sabtan"] = (1.0 + 0.06 * (C + PI - w)).round(2)
+    amp = ["S_vijayvergiya", "S_nayak", "S_acar", "S_sekercioglu", "S_sabtan"]
+
+    # niteliksel sınıflamalar
+    t["seed_PI"] = PI.map(lambda v: _aralik_sinif(v, [((0, 15), "düşük"), ((10, 30), "orta"), ((20, 55), "yüksek"), ((40, 1e9), "çok yüksek")]))
+    t["krebs_PI"] = PI.map(lambda v: _aralik_sinif(v, [((0, 15), "düşük"), ((15, 24), "orta"), ((24, 46), "yüksek"), ((46, 1e9), "çok yüksek")]))
+    t["holtz_PI"] = PI.map(lambda v: _aralik_sinif(v, [((0, 20), "düşük"), ((12, 34), "orta"), ((23, 45), "yüksek"), ((32, 1e9), "çok yüksek")]))
+    t["yildirim_PI"] = PI.map(lambda v: _aralik_sinif(v, [((0, 15), "düşük"), ((15, 20), "orta"), ((20, 35), "yüksek"), ((35, 1e9), "çok yüksek")]))
+    t["mollamahmutoglu_LL"] = LL.map(lambda v: _aralik_sinif(v, [((0, 30), "düşük"), ((30, 40), "orta"), ((40, 60), "yüksek"), ((60, 1e9), "çok yüksek")]))
+    t["mollamahmutoglu_SPT"] = t["SPT"].map(lambda v: _aralik_sinif(v, [((0, 10), "düşük"), ((10, 20), "orta"), ((20, 30), "yüksek"), ((30, 1e9), "çok yüksek")]))
+    t["chen_w"] = w.map(lambda v: None if np.isnan(v) else ("yüksek" if v < 15 else "düşük"))
+    nit = ["seed_PI", "krebs_PI", "holtz_PI", "yildirim_PI", "mollamahmutoglu_LL", "mollamahmutoglu_SPT", "chen_w"]
+
+    def uzlasi(r):
+        siniflar = [r[c] for c in nit if isinstance(r[c], str)] + \
+                   [_sisme_yuzde_sinif(r[c]) for c in amp if pd.notna(r[c])]
+        siniflar = [x for x in siniflar if x]
+        if not siniflar:
+            return pd.Series({"sinif_dagilimi": "", "uzlasi": "veri yok", "ampirik_aralik": ""})
+        say = {d: siniflar.count(d) for d in _DERECE if d in siniflar}
+        enc = max(say, key=lambda d: (say[d], _DERECE.index(d)))
+        vals = [r[c] for c in amp if pd.notna(r[c])]
+        return pd.Series({"sinif_dagilimi": ", ".join(f"{d} {n}" for d, n in say.items()),
+                          "uzlasi": enc, "ampirik_aralik": f"%{min(vals):.1f}–{max(vals):.1f}" if vals else ""})
+    t = pd.concat([t, t.apply(uzlasi, axis=1)], axis=1)
+    t["olculen_sinif"] = t["olculen_sisme_yuzde"].map(_sisme_yuzde_sinif)
+    t["karar"] = np.where(t["olculen_sinif"].notna(), "ödometre: " + t["olculen_sinif"].astype(str),
+                          "uzlaşı: " + t["uzlasi"].astype(str))
+    print(f"{len(t)} numune | {SISME_NOT}")
+    print("Kaynak:", SISME_KAYNAK)
+    if t["olculen_sisme_yuzde"].notna().any():
+        print(f"Ödometre ortalaması: %{t['olculen_sisme_yuzde'].mean():.2f} | "
+              f"ampirik ortalama: %{t[amp].mean(axis=1).mean():.2f}")
+    return t
+
+
+def lab_sablon(alan):
+    """Laboratuvar (şişme) şablonu: veri/<alan>/<alan>_lab.csv — Batman makalesinin 6 kuyusu örnek olarak."""
+    yol = f"{VERI}/{alan}/{alan}_lab.csv"
+    os.makedirs(os.path.dirname(yol), exist_ok=True)
+    if os.path.exists(yol):
+        print("Şablon zaten var:", yol)
+        return yol
+    ornek = pd.DataFrame({
+        "kuyu": ["SK-1", "SK-2", "SK-3", "SK-4", "SK-5", "SK-6"], "derinlik_m": [3.0] * 6,
+        "w": [20.47, 20.74, 20.55, 19.80, 19.68, 18.94], "LL": [42.7, 49.7, 37.0, 51.8, 47.2, 32.2],
+        "PL": [24.5, 27.3, 23.1, 22.0, 24.3, 17.3], "PI": [18.2, 22.4, 13.9, 29.8, 22.9, 14.9],
+        "kil_yuzde": [np.nan] * 6, "aktivite": [0.191, 0.245, 0.152, 0.306, 0.244, 0.155],
+        "gecen200": [95.05, 91.24, 91.27, 97.22, 93.49, 96.01], "SPT": [np.nan] * 6,
+        "olculen_sisme_yuzde": [1.40, 1.30, 2.50, 2.75, 1.00, 1.05],
+        "sisme_basinci_kgcm2": [0.10, 0.075, 0.25, 0.399, 0.15, 0.125]})
+    ornek.to_csv(yol, index=False, encoding="utf-8-sig")
+    print("Şablon yazıldı (örnek: Batman kent merkezi, Tutuş ve diğ. 2021):", yol)
+    return yol

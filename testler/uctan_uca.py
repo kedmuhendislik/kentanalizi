@@ -103,6 +103,7 @@ ADIMLAR = [
     ("sondaj_sablon", lambda: ka.sondaj_sablon("bos_alan")),
     ("sondaj", lambda: ka.sondaj(A, Y, R)),
     ("sondaj_harita", lambda: ka.sondaj_harita(A, Y, R)),
+    ("lab_sablon_sisme", lambda: ka.sisme(ka.lab_sablon(A))),
     ("adaylar", lambda: ka.adaylar(A, Y, R, esik=8, su_m=400, yapi_m=100)),
     ("harita_aday", lambda: ka.harita(A, Y, R, ["yol"], aday=ka.adaylar(A, Y, R, esik=8, su_m=400))),
     ("hekzagon", lambda: ka.hekzagon(A, Y, R, boyut=250)),
