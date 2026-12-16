@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.7"
+SURUM = "0.7.1"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -554,7 +554,8 @@ from matplotlib.colors import LightSource, LinearSegmentedColormap, Normalize
 
 DEM_ATIF = "Yükseklik: Copernicus DEM GLO-30 © DLR e.V., Airbus DS; AB ve ESA"
 DEM_URL = "https://copernicus-dem-30m.s3.amazonaws.com/{n}/{n}.tif"
-DEM_NOT = "30 m çözünürlük: bölge ölçeği içindir, parsel/proje hesabında kullanılmaz."
+DEM_NOT = ("Copernicus bir yüzey modelidir (DSM): bina, ağaç ve dolgu üstlerini de ölçer; kentte "
+           "eğim ve kot yerel olarak sapabilir. 30 m çözünürlük: bölge ölçeği içindir, parsel/proje hesabında kullanılmaz.")
 EGIM_SINIFLARI = [(0, 5, "düz (0–5°)"), (5, 15, "hafif (5–15°)"),
                   (15, 30, "dik (15–30°)"), (30, 90, "çok dik (>30°)")]
 

@@ -1,5 +1,8 @@
 # Sürümler
 
+## 0.7.1
+- Topografya uyarısı: Copernicus yüzey modelidir (DSM), kentte bina/dolgu etkisi
+
 ## 0.7 — 16.12.2026
 - Drive klasör düzeni: `veri/<alan>/`, `cikti/<alan>/{tablo,qgis,poster}`; eski dosyalar otomatik taşınır, BENIOKU.txt
 - Özet tablosu CSV olarak kaydedilir
