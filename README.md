@@ -53,6 +53,8 @@ ka.harita(ALAN, YER, R)
 | `seri({ad: yer, ...}, dist, tema)` | Birden çok yerin aynı ölçekte yan yana dokuları |
 | `kutle(alan, yer, dist, format, vurgu)` | 3D bina kütlesi posteri (400–1000 m yarıçap önerilir) |
 | `topografya(alan, yer, dist)` | Yükseklik, eğim istatistikleri ve eğim sınıfları |
+| `vs30(alan, yer, dist)` | Vs30 tahmini ve TBDY 2018 ön zemin sınıfı (ZA–ZE) |
+| `zemin_harita(alan, yer, dist)` | Ön zemin sınıfı haritası |
 | `adaylar(alan, yer, dist, esik, su_m, yapi_m)` | Geoteknik inceleme adayı bölgeler (eğimli + su yapısına ve yapılaşmaya yakın) |
 | `hekzagon(alan, yer, dist, boyut)` | Altıgen hücre başına nüfus, hizmet, yeşil, eğim, aday göstergeleri |
 | `hex_harita(hx, sutun)` | Gösterge haritası |
@@ -99,6 +101,7 @@ kentanalizi/
 ## Sınırlar
 
 - Jeolojik bağlam bölge ölçeğidir (Macrostrat 1/1M–1/5M, NASA 1 km); ayrıntı için MTA 1/25.000 verisi gerekir.
+- Vs30 ve zemin sınıfı topoğrafik eğimden türetilmiş birinci derece tahmindir; TBDY 2018 kapsamında zemin sınıfı yerinde ölçümle belirlenir.
 - Yükseklik modeli 30 m çözünürlüklüdür: bölge ve mahalle ölçeği içindir; parsel/proje hesabında halihazır harita veya yerinde ölçüm gerekir.
 
 - Veri OSM'nin doluluğu kadar doğrudur; eksik katmanlar uyarı olarak raporlanır.

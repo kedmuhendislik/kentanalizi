@@ -1,5 +1,10 @@
 # Sürümler
 
+## 0.17
+- `vs30()`: Wald ve Allen (2007) topoğrafik eğim yöntemiyle Vs30 tahmini (aktif tektonik eşikler, ~900 m eğim ölçeği) ve TBDY 2018 Tablo 16.1'e göre ön zemin sınıfı (ZA–ZE); sınıf poligonları (QGIS) ve alan tablosu
+- `zemin_harita()`: ön zemin sınıfı haritası
+- `adaylar()`: `tbdy_on` sütunu; rapora "Zemin sınıfı ön tahmini" bölümü
+
 ## 0.16
 - Poster çizimi panel yapısına ayrıldı; `seri()`: birden çok yerin aynı ölçekte yan yana dokuları
 - `poster(..., vurgu=["aday"])`: geoteknik inceleme adayları posterde; isteğe bağlı ölçek çubuğu ve kuzey oku

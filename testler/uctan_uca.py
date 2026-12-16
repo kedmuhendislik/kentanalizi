@@ -94,6 +94,8 @@ ADIMLAR = [
     ("dik_alanlar", lambda: ka.dik_alanlar(A, Y, R, 8)),
     ("jeoloji", lambda: ka.jeoloji(Y)),
     ("baglam", lambda: ka.baglam(A, Y, R)),
+    ("vs30", lambda: ka.vs30(A, Y, R)),
+    ("zemin_harita", lambda: ka.zemin_harita(A, Y, R)),
     ("adaylar", lambda: ka.adaylar(A, Y, R, esik=8, su_m=400, yapi_m=100)),
     ("harita_aday", lambda: ka.harita(A, Y, R, ["yol"], aday=ka.adaylar(A, Y, R, esik=8, su_m=400))),
     ("hekzagon", lambda: ka.hekzagon(A, Y, R, boyut=250)),

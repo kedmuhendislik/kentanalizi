@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.16"
+SURUM = "0.17"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -905,6 +905,15 @@ def adaylar(alan, yer, dist, esik=15, su_m=100, yapi_m=100, en_az_hucre=2, bagla
         mrk = bolge.to_crs(utm).representative_point().to_crs(4326)
         bolge["litoloji_bolgesel"] = [_jeo_ozet(p.y, p.x) for p in mrk]
         bolge["nasa_duyarlilik"] = [_nasa_sinif(alan, yer, dist, p.x, p.y) for p in mrk]
+        try:
+            import io as _i, contextlib as _c
+            with _c.redirect_stdout(_i.StringIO()):
+                zs, _ = vs30(alan, yer, dist)
+            j = gpd.sjoin(gpd.GeoDataFrame(geometry=mrk.values, crs=4326), zs[["sinif", "geometry"]],
+                          predicate="within", how="left")
+            bolge["tbdy_on"] = j.groupby(level=0)["sinif"].first().values
+        except Exception:
+            bolge["tbdy_on"] = "alınamadı"
 
     print(f"{len(bolge)} inceleme adayı bölge | eğim > {esik}°, su yapısına ≤{su_m} m, "
           f"yapılaşmaya ≤{yapi_m} m (yapılaşma: {kaynak})")
@@ -912,7 +921,7 @@ def adaylar(alan, yer, dist, esik=15, su_m=100, yapi_m=100, en_az_hucre=2, bagla
     print("⚠", DEM_NOT)
     sutun = ["bolge_no", "alan_ha", "hucre", "ort_egim", "max_egim", "ort_kot", "su_m", "yapi_m", "olasi_neden"]
     if baglam_ekle:
-        sutun += ["litoloji_bolgesel", "nasa_duyarlilik"]
+        sutun += ["litoloji_bolgesel", "nasa_duyarlilik", "tbdy_on"]
         print("Bağlam:", JEO_ATIF, "|", NASA_ATIF, "— bölge ölçeği")
     bolge[sutun].to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_adaylar.csv", index=False, encoding="utf-8-sig")
     bolge.to_file(f"{_ck(alan, 'qgis')}/{alan}_{dist}_adaylar.geojson", driver="GeoJSON")
@@ -1440,6 +1449,10 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
               f"<p>Ölçüt: eğim &gt; {esik}°, su yapısına ≤ {su_m} m, yapılaşmaya ≤ {yapi_m} m.</p>"
               + _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(ad)))
 
+    zv, t, h = _yakala(vs30, alan, yer, dist)
+    b.append(("4b. Zemin sınıfı ön tahmini (Vs30, TBDY 2018)",
+              _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(zv[1] if zv else None)))
+
     hx, t, h = _yakala(hekzagon, alan, yer, dist, boyut=hex_boyut)
     icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
     if hx is not None and len(hx) and "nufus" in hx and hx["nufus"].notna().any():
@@ -1468,12 +1481,13 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
         if figurler:
             b.append(("6. Görseller", "<div class='galeri'>" + "".join(figurler) + "</div>"))
 
-    atiflar = [ATIF, DEM_ATIF, JEO_ATIF, NASA_ATIF, NUFUS_ATIF, "Uydu altlığı (yalnız analizde): Esri"]
+    atiflar = [ATIF, DEM_ATIF, JEO_ATIF, NASA_ATIF, NUFUS_ATIF, VS30_ATIF, "Uydu altlığı (yalnız analizde): Esri"]
     siniri = [
         "OSM verisi gönüllü katkıyla oluşur; eksik katmanlar uyarılarda belirtilmiştir.",
         DEM_NOT,
         "Jeolojik bağlam ve heyelan duyarlılığı bölge ölçeğidir (1/1M–1/5M, 1 km); ayrıntı için MTA 1/25.000 verisi gerekir.",
         "Geoteknik inceleme adayları ön tespittir; neden ve stabilite sahada, gerekirse sondaj ve analizle belirlenir.",
+        VS30_NOT,
         "Nüfus modellenmiş bir dağılımdır (Meta/CIESIN HRSL veya WorldPop); resmî kayıt (TÜİK ADNKS) yerine geçmez.",
     ]
     b.append(("Atıflar ve sınırlar", "<h3>Veri kaynakları</h3><ul>" + "".join(f"<li>{_html.escape(a)}</li>" for a in atiflar)
@@ -1648,3 +1662,93 @@ def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3
         except Exception:
             pass
     return ad
+
+
+
+# ================================================================ VS30 VE TBDY 2018 ZEMİN SINIFI ÖN TAHMİNİ
+# Wald ve Allen (2007) topoğrafik eğim yöntemi, aktif tektonik bölge eşikleri (USGS Global Vs30).
+# Yöntem 30 yay-saniyelik (~1 km) eğimle kalibre edilmiştir; 30 m DEM bu ölçeğe yumuşatılarak kullanılır.
+# TBDY 2018 Tablo 16.1: ZA > 1500, ZB 760–1500, ZC 360–760, ZD 180–360, ZE < 180 m/s (ZF sahaya özel).
+VS30_EGIM = [0.000032, 0.0022, 0.0063, 0.018, 0.05, 0.1, 0.138]      # m/m
+VS30_DEGER = [180, 240, 300, 360, 490, 620, 760]                     # m/s
+TBDY_SINIF = [(1500, 1e9, "ZA"), (760, 1500, "ZB"), (360, 760, "ZC"), (180, 360, "ZD"), (0, 180, "ZE")]
+TBDY_RENK = {"ZA": "#2b5c8a", "ZB": "#4f8fbf", "ZC": "#9cc4a2", "ZD": "#f0c66e", "ZE": "#d9603b"}
+VS30_ATIF = "Vs30: Wald ve Allen (2007) topoğrafik eğim yöntemi (USGS)"
+VS30_NOT = ("Vs30 topoğrafik eğimden türetilmiş birinci derece bir tahmindir; TBDY 2018 kapsamında zemin sınıfı "
+            "yerinde ölçüm (sondaj, SPT, sismik yöntemler) ile belirlenir. Kentte yüzey modeli ve dolgular sapma yaratır; "
+            "düz alüvyon ovalarında yöntem Vs30'u olduğundan düşük gösterebilir.")
+
+
+def _vs30_egimden(egim_mm):
+    """Eğim (m/m) → Vs30 (m/s); eşikler arasında log-eğim doğrusal ara değer."""
+    e = np.clip(egim_mm, 1e-6, None)
+    v = np.interp(np.log10(e), np.log10(VS30_EGIM), VS30_DEGER, left=np.nan, right=np.nan)
+    v = np.where(e < VS30_EGIM[0], 170.0, v)
+    v = np.where(e > VS30_EGIM[-1], 800.0, v)       # >760: kaya; yöntem üst sınırı belirlemez
+    return v
+
+
+def _tbdy(v):
+    for a, b, ad in TBDY_SINIF:
+        if a <= v < b:
+            return ad
+    return "?"
+
+
+def vs30(alan, yer, dist, olcek_m=900):
+    """Vs30 ve TBDY 2018 ön zemin sınıfı. → (sınıf poligonları GeoDataFrame, özet tablo).
+
+    olcek_m: eğimin hesaplandığı yumuşatma ölçeği (yöntemin kalibrasyonu ~900 m).
+    Çıktılar: tablo/…_vs30.csv, qgis/…_zemin_sinifi.geojson
+    """
+    from scipy.ndimage import uniform_filter
+    import rasterio
+    from rasterio import features
+    z, x0, y0, res = _dem_kare(alan, yer, dist)
+    _, _, crs = dem(alan, yer, dist)
+    zd = np.nan_to_num(z, nan=float(np.nanmean(z)))
+    n = max(int(round(olcek_m / res)), 1)
+    zs = uniform_filter(zd, size=n, mode="nearest")
+    gy, gx = np.gradient(zs, res, res)
+    egim_mm = np.hypot(gx, gy)
+    v = _vs30_egimden(egim_mm)
+    sinif = np.full(v.shape, 0, dtype="uint8")
+    kodlar = {ad: i + 1 for i, (_, _, ad) in enumerate(TBDY_SINIF)}
+    for a, b, ad in TBDY_SINIF:
+        sinif[(v >= a) & (v < b)] = kodlar[ad]
+    tr = rasterio.transform.from_origin(x0, y0, res, res)
+    ters = {i: ad for ad, i in kodlar.items()}
+    poli = [{"geometry": __import__("shapely").geometry.shape(g), "sinif": ters[int(d)]}
+            for g, d in features.shapes(sinif, mask=sinif > 0, transform=tr)]
+    g = gpd.GeoDataFrame(poli, geometry="geometry", crs=crs).dissolve("sinif").reset_index()
+    toplam = (sinif > 0).sum()
+    satirlar = []
+    for _, _, ad in TBDY_SINIF:
+        m = sinif == kodlar[ad]
+        if m.any():
+            satirlar.append({"tbdy_sinifi": ad, "oran_%": round(100 * m.sum() / toplam, 1),
+                             "alan_ha": round(m.sum() * res * res / 1e4, 1),
+                             "vs30_ort": round(float(np.nanmean(v[m])), 0)})
+    tablo = pd.DataFrame(satirlar)
+    g["vs30_ort"] = g["sinif"].map(dict(zip(tablo["tbdy_sinifi"], tablo["vs30_ort"])))
+    g = g.to_crs(4326)
+    g.to_file(f"{_ck(alan, 'qgis')}/{alan}_{dist}_zemin_sinifi.geojson", driver="GeoJSON")
+    tablo.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_vs30.csv", index=False, encoding="utf-8-sig")
+    print(f"Vs30 (alan ortalaması) ≈ {np.nanmean(v):.0f} m/s | eğim ölçeği {olcek_m} m | aktif tektonik eşikler")
+    print("⚠", VS30_NOT)
+    print("Atıf:", VS30_ATIF)
+    return g, tablo
+
+
+def zemin_harita(alan, yer, dist, zemin=None):
+    """TBDY ön zemin sınıfı haritası (vs30() sonucu ya da yeniden hesap)."""
+    if zemin is None:
+        zemin, _ = vs30(alan, yer, dist)
+    m = folium.Map(location=konum(yer), zoom_start=13, tiles=None)
+    for ad, url in ALTLIKLAR.items():
+        folium.TileLayer(url, attr=f"Esri | {ATIF} | {DEM_ATIF}", name=ad, show=(ad == "Açık gri")).add_to(m)
+    for sinif, grp in zemin.groupby("sinif"):
+        grp.explore(m=m, color=TBDY_RENK.get(sinif, "#888"), style_kwds={"fillOpacity": 0.55, "weight": 0.5},
+                    name=f"{sinif} (Vs30≈{int(grp['vs30_ort'].iloc[0])} m/s)")
+    folium.LayerControl().add_to(m)
+    return m
