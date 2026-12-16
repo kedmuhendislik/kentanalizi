@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.13.2"
+SURUM = "0.14"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -1049,7 +1049,8 @@ NUFUS_KAYNAKLAR = [   # (ad, adres) — ilk çalışan kullanılır; ülke dosya
     ("WorldPop 2019 constrained (Southampton)",
      "https://worldpop-public-data.soton.ac.uk/GIS/Population/Global_2000_2020_Constrained/2019/TUR/tur_ppp_2019_constrained.tif"),
 ]
-NUFUS_ATIF = "Nüfus: WorldPop (CC BY 4.0)"
+NUFUS_ATIF = "Nüfus: Meta/CIESIN HRSL veya WorldPop (CC BY 4.0)"
+HRSL_URL = "https://dataforgood-fb-data.s3.amazonaws.com/hrsl-cogs/hrsl_general/hrsl_general-latest.vrt"
 KURESEL = f"{VERI}/_kuresel"
 
 
@@ -1089,9 +1090,31 @@ def nufus(alan, yer, dist):
     import rasterio
     from rasterio.windows import from_bounds
     yol = _vy(alan, dist, "nufus", "tif")
+    w, s_, e, n = ox.utils_geo.bbox_from_point(konum(yer), dist * 1.05)
     if not os.path.exists(yol):
+        # 1) Meta/CIESIN HRSL (~30 m, AWS üzerinde bulut-optimize; yalnız pencere okunur)
+        try:
+            print("İndiriliyor: nüfus — Meta/CIESIN HRSL (yalnız alan penceresi)")
+            with rasterio.open("/vsicurl/" + HRSL_URL) as src:
+                pen = from_bounds(w, s_, e, n, src.transform).round_offsets().round_lengths()
+                a = src.read(1, window=pen, boundless=True, fill_value=0).astype("float32")
+                if src.nodata is not None:
+                    a[a == src.nodata] = 0
+                a[~np.isfinite(a) | (a < 0)] = 0
+                tr = src.window_transform(pen)
+                kcrs = src.crs
+            if a.sum() > 0:
+                with rasterio.open(yol, "w", driver="GTiff", height=a.shape[0], width=a.shape[1], count=1,
+                                   dtype="float32", crs=kcrs, transform=tr, compress="deflate") as d:
+                    d.write(a, 1)
+                    d.update_tags(kaynak="Meta/CIESIN HRSL")
+            else:
+                print("  HRSL bu alanı kapsamıyor")
+        except Exception as ex:
+            print("  olmadı:", type(ex).__name__)
+    if not os.path.exists(yol):
+        # 2) WorldPop ülke dosyası
         dosya, ad = _ulke_nufus()
-        w, s_, e, n = ox.utils_geo.bbox_from_point(konum(yer), dist * 1.05)
         with rasterio.open(dosya) as src:
             pen = from_bounds(w, s_, e, n, src.transform).round_offsets().round_lengths()
             a = src.read(1, window=pen, boundless=True, fill_value=0).astype("float32")
@@ -1234,7 +1257,12 @@ def hex_harita(hx, sutun="nufus", renk="YlOrRd", yer=None):
     m = folium.Map(location=konum(yer), zoom_start=13, tiles=None)
     for ad, url in ALTLIKLAR.items():
         folium.TileLayer(url, attr=f"Esri | {ATIF} | {NUFUS_ATIF}", name=ad, show=(ad == "Açık gri")).add_to(m)
-    hx.explore(m=m, column=sutun, cmap=renk, style_kwds={"weight": 0.3, "fillOpacity": 0.7}, name=sutun)
+    g = hx[hx[sutun].notna()] if sutun in hx.columns else hx.iloc[0:0]
+    if not len(g) or g[sutun].nunique() < 2:
+        print(f"'{sutun}' sütununda gösterilecek değişken değer yok.")
+        hx.explore(m=m, color="#999999", style_kwds={"weight": 0.3, "fillOpacity": 0.2}, name="hücreler")
+    else:
+        g.explore(m=m, column=sutun, cmap=renk, style_kwds={"weight": 0.3, "fillOpacity": 0.7}, name=sutun)
     folium.LayerControl().add_to(m)
     return m
 
@@ -1357,7 +1385,7 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
         DEM_NOT,
         "Jeolojik bağlam ve heyelan duyarlılığı bölge ölçeğidir (1/1M–1/5M, 1 km); ayrıntı için MTA 1/25.000 verisi gerekir.",
         "Geoteknik inceleme adayları ön tespittir; neden ve stabilite sahada, gerekirse sondaj ve analizle belirlenir.",
-        "Nüfus modellenmiş bir dağılımdır (WorldPop); resmî kayıt yerine geçmez.",
+        "Nüfus modellenmiş bir dağılımdır (Meta/CIESIN HRSL veya WorldPop); resmî kayıt (TÜİK ADNKS) yerine geçmez.",
     ]
     b.append(("Atıflar ve sınırlar", "<h3>Veri kaynakları</h3><ul>" + "".join(f"<li>{_html.escape(a)}</li>" for a in atiflar)
               + "</ul><h3>Sınırlar</h3><ul>" + "".join(f"<li>{_html.escape(s)}</li>" for s in siniri) + "</ul>"))

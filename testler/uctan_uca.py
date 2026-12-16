@@ -1,0 +1,117 @@
+"""Uçtan uca çevrimdışı test: sahte kent verisiyle tüm fonksiyonları çalıştırır.
+
+Çalıştırma:  python testler/uctan_uca.py
+Ağ gerektirmez (Macrostrat isteği taklit edilir; DEM, NASA ve nüfus sahte dosyalardır).
+"""
+import os, sys, shutil, tempfile, traceback
+
+KOK = tempfile.mkdtemp(prefix="ka_test_")
+os.environ["KENTANALIZI_KOK"] = KOK
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import numpy as np
+import geopandas as gpd
+import rasterio
+import requests
+from rasterio.transform import from_origin
+from shapely.geometry import LineString, Polygon, Point
+from shapely import affinity
+
+import kentanalizi as ka
+
+np.random.seed(0)
+Y, A, R = (37.8812, 41.1351), "test", 1500
+
+
+class _Yanit:
+    def raise_for_status(self): pass
+    def json(self):
+        return {"success": {"data": [{"scale": "small", "name": "Miocene undifferentiated", "lith": "",
+                                      "b_int_name": "Miocene", "t_int_name": "Miocene", "source_id": 147}]}}
+
+
+requests.get = lambda *a, **k: _Yanit()
+
+# ---- sahte veri
+c = gpd.GeoSeries([Point(Y[1], Y[0])], crs=4326)
+utm = c.estimate_utm_crs()
+cx, cy = c.to_crs(utm).iloc[0].coords[0]
+
+
+def kaydet(k, geoms, **cols):
+    g = gpd.GeoDataFrame(cols, geometry=geoms, crs=utm).to_crs(4326) if geoms else gpd.GeoDataFrame(geometry=[], crs=4326)
+    g.to_file(ka._vy(A, R, k), driver="GeoJSON")
+
+
+yollar, hw = [], []
+for i in range(-14, 15):
+    for d in (0, 1):
+        o = i * 100
+        yollar.append(LineString([(cx - 1500, cy + o), (cx + 1500, cy + o)] if d == 0 else [(cx + o, cy - 1500), (cx + o, cy + 1500)]))
+        hw.append("primary" if i % 10 == 0 else "secondary" if i % 4 == 0 else "residential")
+kaydet("yol", yollar, highway=hw, name=[None] * len(hw), length=[1.0] * len(hw))
+nehir = LineString([(cx - 1600, cy + 600), (cx, cy + 300), (cx + 1600, cy + 500)])
+kaydet("su", [nehir.buffer(30), nehir], natural=["water", None])
+binalar = [affinity.translate(Polygon([(0, 0), (14, 0), (14, 10), (0, 10)]), cx + i * 100 + 20, cy + j * 100 + 20)
+           for i in range(-12, 12) for j in range(-12, 12)]
+kaydet("bina", binalar, building=["yes"] * len(binalar), **{"building:levels": [str(np.random.randint(1, 9)) for _ in binalar]})
+kaydet("yesil", [Point(cx + 400, cy - 500).buffer(150)], leisure=["park"])
+kaydet("tarim", [Polygon([(cx - 1500, cy - 1500), (cx - 700, cy - 1500), (cx - 700, cy - 900), (cx - 1500, cy - 900)])], landuse=["farmland"])
+kaydet("sanayi", [Polygon([(cx + 600, cy - 1400), (cx + 1400, cy - 1400), (cx + 1400, cy - 700), (cx + 600, cy - 700)])],
+       name=["Rafineri"], landuse=["industrial"])
+kaydet("saglik", [Point(cx + 300 * k, cy - 200 * k) for k in range(-3, 4)], amenity=["clinic"] * 7)
+kaydet("okul", [Point(cx - 250 * k, cy + 150 * k) for k in range(-2, 3)], amenity=["school"] * 5)
+for k in ("ibadet", "toplanma", "demiryolu", "kapali"):
+    kaydet(k, [])
+
+n = 130
+X, Yg = np.meshgrid(np.arange(n), np.arange(n))
+z = (540 + 40 * np.sin(X / 12) + 25 * np.cos(Yg / 17) + 0.5 * Yg).astype("float32")
+with rasterio.open(ka._vy(A, R, "dem", "tif"), "w", driver="GTiff", height=n, width=n, count=1, dtype="float32",
+                   crs=utm, transform=from_origin(cx - 1950, cy + 1950, 30, 30)) as d:
+    d.write(z, 1)
+with rasterio.open(ka._vy(A, R, "nasa_duyarlilik", "tif"), "w", driver="GTiff", height=20, width=20, count=1,
+                   dtype="uint8", crs="EPSG:4326", transform=from_origin(41.05, 37.96, 1 / 120, 1 / 120), nodata=0) as d:
+    d.write(np.random.randint(1, 6, (20, 20)).astype("uint8"), 1)
+os.makedirs(ka.KURESEL, exist_ok=True)
+with rasterio.open(f"{ka.KURESEL}/tur_ppp_2019_constrained.tif", "w", driver="GTiff", height=800, width=800, count=1,
+                   dtype="float32", crs="EPSG:4326", transform=from_origin(40.97, 38.05, 1 / 1200, 1 / 1200), nodata=-99999) as d:
+    d.write((np.random.rand(800, 800) * 20).astype("float32"), 1)
+
+# ---- testler
+ADIMLAR = [
+    ("durum", lambda: ka.durum()),
+    ("ozet", lambda: ka.ozet(A, Y, R)),
+    ("harita", lambda: ka.harita(A, Y, R, ["yol", "su", "saglik"], egim_esik=8)),
+    ("disa_aktar", lambda: ka.disa_aktar(A, Y, R)),
+    ("topografya", lambda: ka.topografya(A, Y, R, harita_goster=False)),
+    ("dik_alanlar", lambda: ka.dik_alanlar(A, Y, R, 8)),
+    ("jeoloji", lambda: ka.jeoloji(Y)),
+    ("baglam", lambda: ka.baglam(A, Y, R)),
+    ("adaylar", lambda: ka.adaylar(A, Y, R, esik=8, su_m=400, yapi_m=100)),
+    ("harita_aday", lambda: ka.harita(A, Y, R, ["yol"], aday=ka.adaylar(A, Y, R, esik=8, su_m=400))),
+    ("hekzagon", lambda: ka.hekzagon(A, Y, R, boyut=250)),
+    ("hex_harita", lambda: ka.hex_harita(ka.hekzagon(A, Y, R, boyut=250), "nufus")),
+]
+for tema in ("pafta", "monokrom", "gece", "nolli", "topo", "eskiz"):
+    ADIMLAR.append((f"poster_{tema}", lambda t=tema: ka.poster(A, Y, R, tema=t, format="kare", vurgu=["saglik"], onizleme=False)))
+ADIMLAR += [
+    ("poster_A3_bosluk", lambda: ka.poster(A, Y, R, "monokrom", "A3", renk="#1d4e89", kenar=0.05, ust_bosluk=0.25, onizleme=False)),
+    ("katmanli", lambda: ka.katmanli(A, Y, R, ("su", "yesil", "yol", "aday"), onizleme=False)),
+]
+if hasattr(ka, "kutle"):
+    ADIMLAR.append(("kutle", lambda: ka.kutle(A, Y, R, format="kare", onizleme=False)))
+ADIMLAR.append(("rapor", lambda: ka.rapor(A, Y, R, esik=8, su_m=400)))
+
+hatalar = []
+for ad, f in ADIMLAR:
+    try:
+        f()
+        print(f"✓ {ad}")
+    except Exception:
+        hatalar.append(ad)
+        print(f"✗ {ad}")
+        traceback.print_exc()
+shutil.rmtree(KOK, ignore_errors=True)
+print(f"\n{len(ADIMLAR) - len(hatalar)}/{len(ADIMLAR)} başarılı", "| HATALI: " + ", ".join(hatalar) if hatalar else "")
+sys.exit(1 if hatalar else 0)
