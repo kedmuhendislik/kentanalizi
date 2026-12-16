@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.13"
+SURUM = "0.13.1"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -1039,13 +1039,49 @@ def katmanli(alan, yer, dist, katmanlar=("su", "yesil", "yol", "aday"), format="
 # ================================================================ NÜFUS
 # WorldPop (CC BY 4.0), ~100 m. Önce 2019 "constrained" (yalnız yapılı alanlara dağıtılmış),
 # olmazsa 2020 BM uyarlamalı sürüm. Yalnızca çalışma alanı penceresi okunur.
-NUFUS_KAYNAKLAR = [
-    ("WorldPop 2019 (constrained)",
+NUFUS_KAYNAKLAR = [   # (ad, adres) — ilk çalışan kullanılır; ülke dosyası bir kez Drive'a indirilir
+    ("WorldPop 2020 constrained (BSGM)",
+     "https://data.worldpop.org/GIS/Population/Global_2000_2020_Constrained/2020/BSGM/TUR/tur_ppp_2020_constrained.tif"),
+    ("WorldPop 2020 constrained (maxar)",
+     "https://data.worldpop.org/GIS/Population/Global_2000_2020_Constrained/2020/maxar_v1/TUR/tur_ppp_2020_constrained.tif"),
+    ("WorldPop 2019 constrained",
+     "https://data.worldpop.org/GIS/Population/Global_2000_2020_Constrained/2019/TUR/tur_ppp_2019_constrained.tif"),
+    ("WorldPop 2019 constrained (Southampton)",
      "https://worldpop-public-data.soton.ac.uk/GIS/Population/Global_2000_2020_Constrained/2019/TUR/tur_ppp_2019_constrained.tif"),
-    ("WorldPop 2020 (BM uyarlamalı)",
-     "https://data.worldpop.org/GIS/Population/Global_2000_2020/2020/TUR/tur_ppp_2020_UNadj.tif"),
 ]
 NUFUS_ATIF = "Nüfus: WorldPop (CC BY 4.0)"
+KURESEL = f"{VERI}/_kuresel"
+
+
+def _ulke_nufus():
+    """Türkiye nüfus dosyasını (constrained, ~25–60 MB) bir kez indirir → (yol, kaynak adı)."""
+    import requests
+    os.makedirs(KURESEL, exist_ok=True)
+    for ad, url in NUFUS_KAYNAKLAR:
+        hedef = f"{KURESEL}/{url.rsplit('/', 1)[1]}"
+        if os.path.exists(hedef) and os.path.getsize(hedef) > 1e6:
+            return hedef, ad
+    for ad, url in NUFUS_KAYNAKLAR:
+        hedef = f"{KURESEL}/{url.rsplit('/', 1)[1]}"
+        try:
+            print("İndiriliyor: nüfus —", ad)
+            with requests.get(url, stream=True, timeout=120, headers={"User-Agent": "kentanalizi"}) as r:
+                if r.status_code != 200:
+                    print("  olmadı: HTTP", r.status_code)
+                    continue
+                with open(hedef + ".part", "wb") as fh:
+                    for parca in r.iter_content(1 << 20):
+                        fh.write(parca)
+            if os.path.getsize(hedef + ".part") < 1e6:
+                os.remove(hedef + ".part")
+                print("  olmadı: dosya çok küçük")
+                continue
+            os.replace(hedef + ".part", hedef)
+            print(f"  tamam: {os.path.getsize(hedef) / 1e6:.0f} MB → {hedef}")
+            return hedef, ad
+        except Exception as ex:
+            print("  olmadı:", type(ex).__name__)
+    raise RuntimeError("Nüfus verisi indirilemedi")
 
 
 def nufus(alan, yer, dist):
@@ -1054,27 +1090,20 @@ def nufus(alan, yer, dist):
     from rasterio.windows import from_bounds
     yol = _vy(alan, dist, "nufus", "tif")
     if not os.path.exists(yol):
+        dosya, ad = _ulke_nufus()
         w, s_, e, n = ox.utils_geo.bbox_from_point(konum(yer), dist * 1.05)
-        for ad, url in NUFUS_KAYNAKLAR:
-            try:
-                print("İndiriliyor: nüfus —", ad)
-                with rasterio.open("/vsicurl/" + url) as src:
-                    pen = from_bounds(w, s_, e, n, src.transform).round_offsets().round_lengths()
-                    a = src.read(1, window=pen).astype("float32")
-                    if src.nodata is not None:
-                        a[a == src.nodata] = 0
-                    a[a < 0] = 0
-                    tr = src.window_transform(pen)
-                    prof = dict(driver="GTiff", height=a.shape[0], width=a.shape[1], count=1,
-                                dtype="float32", crs=src.crs, transform=tr, compress="deflate")
-                with rasterio.open(yol, "w", **prof) as d:
-                    d.write(a, 1)
-                    d.update_tags(kaynak=ad)
-                break
-            except Exception as ex:
-                print("  olmadı:", type(ex).__name__)
-        else:
-            raise RuntimeError("Nüfus verisi indirilemedi")
+        with rasterio.open(dosya) as src:
+            pen = from_bounds(w, s_, e, n, src.transform).round_offsets().round_lengths()
+            a = src.read(1, window=pen, boundless=True, fill_value=0).astype("float32")
+            if src.nodata is not None:
+                a[a == src.nodata] = 0
+            a[~np.isfinite(a) | (a < 0)] = 0
+            tr = src.window_transform(pen)
+            prof = dict(driver="GTiff", height=a.shape[0], width=a.shape[1], count=1,
+                        dtype="float32", crs=src.crs, transform=tr, compress="deflate")
+        with rasterio.open(yol, "w", **prof) as d:
+            d.write(a, 1)
+            d.update_tags(kaynak=ad)
     with rasterio.open(yol) as d:
         return d.read(1), d.transform, d.tags().get("kaynak", "WorldPop")
 

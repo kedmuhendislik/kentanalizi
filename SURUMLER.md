@@ -1,5 +1,8 @@
 # Sürümler
 
+## 0.13.1
+- Nüfus: ülke dosyası (constrained) bir kez Drive'a indirilir (`veri/_kuresel/`), birden çok adres denenir; uzaktan pencere okuma kaldırıldı
+
 ## 0.13
 - `eskiz` poster teması: düşük frekanslı titreşimli, çift geçişli kalem çizgileri; taramalı dokular; bina konturları (`bina=True` ile)
 
