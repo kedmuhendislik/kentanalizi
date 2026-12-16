@@ -1,5 +1,8 @@
 # Sürümler
 
+## 0.13.2
+- `rapor()` raporu Colab'da kendiliğinden gösterir
+
 ## 0.13.1
 - Nüfus: ülke dosyası (constrained) bir kez Drive'a indirilir (`veri/_kuresel/`), birden çok adres denenir; uzaktan pencere okuma kaldırıldı
 

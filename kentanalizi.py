@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.13.1"
+SURUM = "0.13.2"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -1385,4 +1385,9 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
     with open(yol, "w", encoding="utf-8") as fh:
         fh.write(html_metin)
     print("Rapor:", yol)
+    try:
+        from IPython.display import HTML, display
+        display(HTML(html_metin))
+    except Exception:
+        pass
     return yol
