@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.9.1"
+SURUM = "0.10"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -382,8 +382,8 @@ def _tema(ad, renk):
              ("yol:servis", "cizgi", dict(color="#bcb8b0", lw=0.18)),
              ("yol:diger", "cizgi", dict(color="#bcb8b0", lw=0.18)),
              ("yol:sokak", "cizgi", dict(color="#8b8780", lw=0.3)),
-             ("yol:cadde", "cizgi", dict(color="#3a3732", lw=0.65)),
-             ("yol:arter", "cizgi", dict(color="#121110", lw=1.2)),
+             ("yol:cadde", "cizgi", dict(color="#3a3732", lw=0.55)),
+             ("yol:arter", "cizgi", dict(color="#121110", lw=1.0)),
              ("demiryolu", "cizgi", dict(color="#121110", lw=0.5, ls=(0, (3, 2))))]
         return z, c, "#77746d", False, False
     if ad == "monokrom":   # tek renk zemin, ağ beyazla öne çıkar
@@ -527,7 +527,7 @@ def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vu
         _ciz(ax, g, "alan", dict(fc=vurgu_renk), olcek, f"vurgu_{kat}_alan", z)
         if g is not None and len(g):
             noktalar = g[g.geom_type.isin(["Point", "MultiPoint"])]
-            _ciz(ax, noktalar, "nokta", dict(color=vurgu_renk, ms=2.2), olcek, f"vurgu_{kat}_nokta", z + 1)
+            _ciz(ax, noktalar, "nokta", dict(color=vurgu_renk, ms=3.0), olcek, f"vurgu_{kat}_nokta", z + 1)
         z += 2
 
     if izgara:
@@ -890,3 +890,109 @@ def baglam(alan, yer, dist):
     print("⚠ Bölge ölçeğidir (1/1M–1/5M, 1 km); ayrıntılı değerlendirme için MTA 1/25.000 verisi gerekir.")
     print("Atıf:", JEO_ATIF, "|", NASA_ATIF)
     return t
+
+
+
+# ================================================================ PATLATILMIŞ KATMAN POSTERİ
+# Katmanlar izometrik düzlemlerde üst üste (aksonometrik "exploded" diyagram).
+KATMAN_STIL = {
+    "su":     [("alan", dict(fc="#8fb4c4")), ("cizgi", dict(color="#6f9cb0", lw=0.9))],
+    "yesil":  [("alan", dict(fc="#9cc29a"))],
+    "tarim":  [("alan", dict(fc="#e2d6b0", ec="#c9b98a", hatch="////"))],
+    "sanayi": [("alan", dict(fc="#c9c3d9", ec="#8f86a8", hatch="xxx"))],
+    "kapali": [("alan", dict(fc="#c9c3d9", ec="#8f86a8", hatch="xxx"))],
+    "bina":   [("alan", dict(fc="#1a1a1a"))],
+    "yol":    [("cizgi:sokak", dict(color="#b8b2a6", lw=0.18)), ("cizgi:cadde", dict(color="#d98a3a", lw=0.45)),
+               ("cizgi:arter", dict(color="#c2552b", lw=0.9))],
+    "demiryolu": [("cizgi", dict(color="#1a1a1a", lw=0.5, ls=(0, (3, 2))))],
+    "okul":   [("alan", dict(fc="#2b6cb0")), ("nokta", dict(color="#2b6cb0", ms=2.5))],
+    "saglik": [("alan", dict(fc="#c53030")), ("nokta", dict(color="#c53030", ms=2.5))],
+    "aday":   [("alan", dict(fc="#ff7a00"))],
+}
+
+
+def katmanli(alan, yer, dist, katmanlar=("su", "yesil", "yol", "aday"), format="dikey",
+             zemin="#f4f3ef", duzlem="#ffffff", cerceve_renk="#1a1a1a", onizleme=True):
+    """Patlatılmış katman posteri: her katman ayrı izometrik düzlemde (alttan üste).
+
+    katmanlar: alttan üste sıra. "aday" → son adaylar() sonucu (cikti/<alan>/qgis).
+    Kare çalışma alanı kullanılır; düzlemler arası mesafe formata göre ayarlanır.
+    """
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+
+    merkez = konum(yer)
+    m = gpd.GeoSeries(gpd.points_from_xy([merkez[1]], [merkez[0]]), crs=4326)
+    utm = m.estimate_utm_crs()
+    cx, cy = m.to_crs(utm).iloc[0].coords[0]
+    d = dist
+    kare = box(cx - d, cy - d, cx + d, cy + d)
+
+    n = len(katmanlar)
+    elmas_y = d * 2 ** 0.5          # izometrik elmasın yarı yüksekliği (0.5 basık)
+    elmas_x = d * 2 ** 0.5          # yarı genişlik
+    oran = win / hin
+    gen = 2 * elmas_x * 1.12
+    yuk = gen / oran
+    bosluk = (yuk * 0.86 - 2 * elmas_y) / max(n - 1, 1)
+    bosluk = float(np.clip(bosluk, 0.45 * 2 * elmas_y, 1.15 * 2 * elmas_y))
+    toplam = 2 * elmas_y + bosluk * (n - 1)
+    y_alt = cy - toplam / 2 + elmas_y
+
+    def izo(g, k):
+        return g.rotate(45, origin=(cx, cy)).scale(1, 0.5, origin=(cx, cy)).translate(0, y_alt - cy + k * bosluk)
+
+    fig = Figure(figsize=(win, hin), facecolor=zemin)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_facecolor(zemin)
+    ax.set_xlim(cx - gen / 2, cx + gen / 2)
+    ax.set_ylim(cy - yuk / 2, cy + yuk / 2)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+    kose = [izo(gpd.GeoSeries([pt], crs=utm), 0).iloc[0].coords[0] for pt in
+            gpd.points_from_xy([cx - d, cx + d], [cy + d, cy - d])]   # sol ve sağ köşe (döndürme sonrası)
+    z = 1
+    for k, kat in enumerate(katmanlar):
+        plaka = gpd.GeoDataFrame(geometry=izo(gpd.GeoSeries([kare], crs=utm), k), crs=utm)
+        plaka.plot(ax=ax, facecolor=duzlem, edgecolor=cerceve_renk, linewidth=0.35 * olcek, alpha=0.92, zorder=z)
+        ax.collections[-1].set_gid(f"duzlem_{kat}")
+        z += 1
+        if kat == "aday":
+            f = f"{_ck(alan, 'qgis')}/{alan}_{dist}_adaylar.geojson"
+            g = gpd.read_file(f) if os.path.exists(f) else _bos()
+        else:
+            g = getir(alan, yer, dist, kat)
+        if len(g):
+            g = g.to_crs(utm).clip(kare)
+        if len(g):
+            g = g.set_geometry(izo(g.geometry, k))
+        for tur, stil in KATMAN_STIL.get(kat, [("alan", dict(fc="#888888"))]):
+            gg = g
+            if ":" in tur:
+                tur, sinif = tur.split(":")
+                gg = g[g["sinif"] == sinif] if len(g) and "sinif" in g.columns else _bos()
+            _ciz(ax, gg, tur, stil, olcek, f"kat_{kat}_{tur}", z)
+            z += 1
+    # düzlemleri bağlayan kesikli kılavuzlar (sol ve sağ köşe)
+    for (x, y) in kose:
+        lc = LineCollection([[(x, y), (x, y + bosluk * (n - 1))]], colors=cerceve_renk,
+                            linewidths=0.3 * olcek, linestyles=[(0, (2, 2))], zorder=0)
+        lc.set_gid("kilavuz")
+        ax.add_collection(lc)
+    t = fig.text(0.985, 0.008, ATIF, ha="right", va="bottom", fontsize=3.2 * olcek, color="#77746d")
+    t.set_gid("atif")
+
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_katmanli_{format}"
+    for uz in ("svg", "pdf"):
+        fig.savefig(f"{ad}.{uz}", facecolor=zemin)
+    fig.savefig(f"{ad}.png", dpi=300, facecolor=zemin)
+    print("Katman posteri:", ad + ".svg | .pdf | .png")
+    if onizleme:
+        try:
+            from IPython.display import Image, display
+            display(Image(f"{ad}.png", width=300))
+        except Exception:
+            pass
+    return ad

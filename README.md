@@ -45,6 +45,7 @@ ka.harita(ALAN, YER, R)
 | `yenile(alan, dist, katmanlar)` | Önbelleği silip güncel veriyi indirir |
 | `durum()` | Sürüm ve önbellekteki katmanlar |
 | `poster(alan, yer, dist, tema, format)` | Estetik harita |
+| `katmanli(alan, yer, dist, katmanlar)` | Patlatılmış izometrik katman posteri |
 | `topografya(alan, yer, dist)` | Yükseklik, eğim istatistikleri ve eğim sınıfları |
 | `adaylar(alan, yer, dist, esik, su_m, yapi_m)` | Geoteknik inceleme adayı bölgeler (eğimli + su yapısına ve yapılaşmaya yakın) |
 | `baglam(alan, yer, dist)` | Bölgesel jeoloji (Macrostrat) ve NASA heyelan duyarlılığı dağılımı |

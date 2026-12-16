@@ -1,5 +1,9 @@
 # Sürümler
 
+## 0.10
+- `katmanli()`: patlatılmış (izometrik) katman posteri; katmanlar alttan üste ayrı düzlemlerde, kesikli kılavuzlar; `aday` katmanı son adaylar() sonucunu kullanır
+- Pafta teması: arter/cadde inceltildi, vurgu noktaları büyütüldü
+
 ## 0.9.1
 - `adaylar()`: `olasi_neden` sütunu (su yapısıyla kesişme → kanal/dere yatağı şevi; yapıya bitişik → kazı/dolgu şevi); tablo geometrisiz gösterilir
 - `harita(..., aday=a)`: adaylar() sonucunu doğrudan alır (aynı ayarlarla tutarlı gösterim)
