@@ -9,6 +9,7 @@ Koordinat ya da yer adı verilir; araç OpenStreetMap'ten kent katmanlarını in
 - **Sayı:** katman başına adet, alan (ha), uzunluk (km), yoğunluk; otomatik veri güvenilirliği uyarıları
 - **Harita:** katmanlı, etkileşimli harita (açık gri / uydu altlık)
 - **Dosya:** QGIS için tek GeoPackage
+- **Rapor:** tek dosyalık HTML rapor (tablolar, uyarılar, görseller, atıflar, sınırlar)
 - **Poster:** yazısız, katmanlı estetik harita (SVG + PDF + PNG); Corel'de katman katman düzenlenir
 
 ## Katmanlar
@@ -39,6 +40,7 @@ ka.harita(ALAN, YER, R)
 
 | Fonksiyon | İş |
 |---|---|
+| `rapor(alan, yer, dist)` | **Tüm analizler tek HTML raporda** |
 | `ozet(alan, yer, dist)` | Ölçüm tablosu ve uyarılar |
 | `harita(alan, yer, dist)` | Etkileşimli harita |
 | `disa_aktar(alan, yer, dist)` | QGIS GeoPackage |
@@ -80,6 +82,7 @@ kentanalizi/
   cikti/<alan>/tablo    özet ve eğim tabloları (CSV)
   cikti/<alan>/qgis     GeoPackage
   cikti/<alan>/poster   SVG, PDF, PNG
+  cikti/<alan>/rapor    HTML raporlar
 ```
 
 ## Sınırlar

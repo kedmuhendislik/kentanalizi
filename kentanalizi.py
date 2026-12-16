@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.11"
+SURUM = "0.12"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -1170,3 +1170,152 @@ def hex_harita(hx, sutun="nufus", renk="YlOrRd", yer=None):
     hx.explore(m=m, column=sutun, cmap=renk, style_kwds={"weight": 0.3, "fillOpacity": 0.7}, name=sutun)
     folium.LayerControl().add_to(m)
     return m
+
+
+# ================================================================ OTOMATİK RAPOR
+import io as _io
+import base64 as _b64
+import html as _html
+import contextlib as _ctx
+import datetime as _dt
+
+
+def _yakala(fonk, *a, **k):
+    tampon = _io.StringIO()
+    try:
+        with _ctx.redirect_stdout(tampon):
+            sonuc = fonk(*a, **k)
+        return sonuc, tampon.getvalue(), None
+    except Exception as ex:
+        return None, tampon.getvalue(), f"{type(ex).__name__}: {ex}"
+
+
+def _tablo_html(df, n=None):
+    if df is None or not len(df):
+        return "<p class='bos'>Kayıt yok.</p>"
+    d = df.drop(columns="geometry", errors="ignore")
+    if n:
+        d = d.head(n)
+    return d.to_html(index=False, border=0, classes="t", na_rep="–", float_format=lambda v: f"{v:,.2f}")
+
+
+def _metin_html(t):
+    satirlar = [s for s in (t or "").splitlines() if s.strip()]
+    if not satirlar:
+        return ""
+    return "<div class='not'>" + "<br>".join(_html.escape(s) for s in satirlar) + "</div>"
+
+
+def _gorsel_html(yol, gen=900):
+    from PIL import Image
+    try:
+        im = Image.open(yol).convert("RGB")
+    except Exception:
+        return ""
+    im.thumbnail((gen, gen * 2))
+    b = _io.BytesIO()
+    im.save(b, "JPEG", quality=85)
+    return f"<img src='data:image/jpeg;base64,{_b64.b64encode(b.getvalue()).decode()}'>"
+
+
+def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=None):
+    """Tüm analizleri tek, bağımsız HTML raporda toplar → cikti/<alan>/rapor/.
+
+    Bölümler: alan özeti, veri uyarıları, topografya, bölgesel jeolojik bağlam,
+    geoteknik inceleme adayları, hekzagon göstergeleri, posterler, atıflar ve sınırlar.
+    """
+    lat, lon = konum(yer)
+    km2 = (2 * dist / 1000) ** 2
+    baslik = baslik or f"{alan.capitalize()} — kent analizi"
+    b = []
+
+    oz, t, h = _yakala(ozet, alan, yer, dist)
+    b.append(("1. Alan özeti", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(oz)))
+
+    tp, t, h = _yakala(topografya, alan, yer, dist, harita_goster=False)
+    b.append(("2. Topografya", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(tp)))
+
+    bg, t, h = _yakala(baglam, alan, yer, dist)
+    b.append(("3. Bölgesel jeolojik bağlam", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(bg)))
+
+    def _aday_sessiz():
+        import IPython.display as _d
+        eski = _d.display
+        _d.display = lambda *a, **k: None
+        try:
+            return adaylar(alan, yer, dist, esik=esik, su_m=su_m, yapi_m=yapi_m)
+        finally:
+            _d.display = eski
+    try:
+        import IPython.display  # noqa
+        fonk = _aday_sessiz
+    except Exception:
+        fonk = lambda: adaylar(alan, yer, dist, esik=esik, su_m=su_m, yapi_m=yapi_m)
+    ad, t, h = _yakala(fonk)
+    b.append(("4. Geoteknik inceleme adayları",
+              f"<p>Ölçüt: eğim &gt; {esik}°, su yapısına ≤ {su_m} m, yapılaşmaya ≤ {yapi_m} m.</p>"
+              + _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(ad)))
+
+    hx, t, h = _yakala(hekzagon, alan, yer, dist, boyut=hex_boyut)
+    icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
+    if hx is not None and len(hx) and "nufus" in hx and hx["nufus"].notna().any():
+        kalabalik = hx.sort_values("nufus", ascending=False)
+        esik_n = kalabalik["nufus"].quantile(0.75)
+        eksik = hx[(hx["nufus"] >= esik_n) & (hx["saglik"] == 0)]
+        eksik_y = hx[(hx["nufus"] >= esik_n) & (hx["yesil_ha"] == 0)]
+        icerik += (f"<p>En kalabalık %25'lik dilimdeki ({esik_n:,.0f}+ kişi) {int((hx['nufus'] >= esik_n).sum())} hücrenin "
+                   f"<b>{len(eksik)}</b> tanesinde haritalanmış sağlık birimi, <b>{len(eksik_y)}</b> tanesinde "
+                   f"haritalanmış yeşil alan yok (OSM doluluğuna bağlıdır).</p>")
+        cols = [c for c in ["hex_no", "nufus", "okul", "saglik", "yesil_ha", "yesil_m2_kisi", "yol_km",
+                            "ort_egim", "aday_ha"] if c in hx.columns]
+        icerik += "<h3>En kalabalık 10 hücre</h3>" + _tablo_html(kalabalik[cols], 10)
+    else:
+        icerik += _tablo_html(hx, 10)
+    b.append((f"5. Hekzagon göstergeleri (kenar {hex_boyut} m)", icerik))
+
+    pk = f"{CIKTI}/{alan}/poster"
+    gorseller = sorted(f for f in os.listdir(pk) if f.endswith(".png")) if os.path.isdir(pk) else []
+    if gorseller:
+        figurler = []
+        for f in gorseller[:8]:
+            g = _gorsel_html(f"{pk}/{f}")
+            if g:
+                figurler.append(f"<figure>{g}<figcaption>{_html.escape(f)}</figcaption></figure>")
+        if figurler:
+            b.append(("6. Görseller", "<div class='galeri'>" + "".join(figurler) + "</div>"))
+
+    atiflar = [ATIF, DEM_ATIF, JEO_ATIF, NASA_ATIF, NUFUS_ATIF, "Uydu altlığı (yalnız analizde): Esri"]
+    siniri = [
+        "OSM verisi gönüllü katkıyla oluşur; eksik katmanlar uyarılarda belirtilmiştir.",
+        DEM_NOT,
+        "Jeolojik bağlam ve heyelan duyarlılığı bölge ölçeğidir (1/1M–1/5M, 1 km); ayrıntı için MTA 1/25.000 verisi gerekir.",
+        "Geoteknik inceleme adayları ön tespittir; neden ve stabilite sahada, gerekirse sondaj ve analizle belirlenir.",
+        "Nüfus modellenmiş bir dağılımdır (WorldPop); resmî kayıt yerine geçmez.",
+    ]
+    b.append(("Atıflar ve sınırlar", "<h3>Veri kaynakları</h3><ul>" + "".join(f"<li>{_html.escape(a)}</li>" for a in atiflar)
+              + "</ul><h3>Sınırlar</h3><ul>" + "".join(f"<li>{_html.escape(s)}</li>" for s in siniri) + "</ul>"))
+
+    css = """
+    body{font-family:'Inter','Segoe UI',Helvetica,Arial,sans-serif;color:#1a1a1a;max-width:980px;margin:48px auto;padding:0 28px;line-height:1.55}
+    header{border-bottom:3px solid #1a1a1a;padding-bottom:18px;margin-bottom:28px}
+    h1{font-size:34px;margin:0 0 6px;letter-spacing:-.5px} .meta{color:#666;font-size:14px}
+    h2{font-size:21px;margin:42px 0 12px;padding-top:12px;border-top:1px solid #ddd} h3{font-size:15px;margin:22px 0 8px}
+    table.t{border-collapse:collapse;width:100%;font-size:13px;margin:10px 0} .t th{text-align:left;border-bottom:2px solid #1a1a1a;padding:6px 8px}
+    .t td{border-bottom:1px solid #e5e5e5;padding:5px 8px} .t tr:hover td{background:#faf7f2}
+    .not{background:#f6f4ef;border-left:3px solid #d7263d;padding:10px 14px;font-size:13px;margin:10px 0;white-space:normal}
+    .hata{color:#b00} .bos{color:#888} .galeri{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:18px}
+    figure{margin:0} figure img{width:100%;border:1px solid #ddd} figcaption{font-size:11px;color:#777;margin-top:4px}
+    footer{margin-top:56px;font-size:12px;color:#888;border-top:1px solid #ddd;padding-top:12px}
+    """
+    govde = "".join(f"<section><h2>{_html.escape(ad)}</h2>{ic}</section>" for ad, ic in b)
+    tarih = _dt.date.today().strftime("%d.%m.%Y")
+    html_metin = (f"<!DOCTYPE html><html lang='tr'><head><meta charset='utf-8'><title>{_html.escape(baslik)}</title>"
+                  f"<style>{css}</style></head><body><header><h1>{_html.escape(baslik)}</h1>"
+                  f"<div class='meta'>Merkez {lat:.5f}, {lon:.5f} · çalışma alanı {km2:.1f} km² (kenar {2*dist/1000:.1f} km) · "
+                  f"{tarih} · kentanalizi {SURUM}</div></header>{govde}"
+                  f"<footer>kentanalizi — github.com/kedmuhendislik/kentanalizi</footer></body></html>")
+    yol = f"{_ck(alan, 'rapor')}/{alan}_{dist}_rapor.html"
+    with open(yol, "w", encoding="utf-8") as fh:
+        fh.write(html_metin)
+    print("Rapor:", yol)
+    return yol

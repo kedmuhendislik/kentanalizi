@@ -1,5 +1,8 @@
 # Sürümler
 
+## 0.12
+- `rapor()`: tüm analizleri tek bağımsız HTML raporda toplar (alan özeti, uyarılar, topografya, jeolojik bağlam, inceleme adayları, hekzagon göstergeleri ve hizmet eksikliği özeti, posterler, atıflar, sınırlar) → `cikti/<alan>/rapor/`
+
 ## 0.11
 - `nufus()`: WorldPop nüfus rasterı (~100 m, CC BY 4.0), yalnızca alan penceresi
 - `hekzagon()`: bağımlılıksız altıgen ızgara; hücre başına nüfus, okul/sağlık/ibadet/toplanma adedi, taşıt yolu km, yeşil ha, ortalama eğim, aday alanı; kişi başı yeşil m², 1000 kişi başına okul/sağlık. GeoJSON + CSV
