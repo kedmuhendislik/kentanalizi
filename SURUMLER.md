@@ -1,5 +1,10 @@
 # Sürümler
 
+## 0.11
+- `nufus()`: WorldPop nüfus rasterı (~100 m, CC BY 4.0), yalnızca alan penceresi
+- `hekzagon()`: bağımlılıksız altıgen ızgara; hücre başına nüfus, okul/sağlık/ibadet/toplanma adedi, taşıt yolu km, yeşil ha, ortalama eğim, aday alanı; kişi başı yeşil m², 1000 kişi başına okul/sağlık. GeoJSON + CSV
+- `hex_harita()`: gösterge haritası
+
 ## 0.10
 - `katmanli()`: patlatılmış (izometrik) katman posteri; katmanlar alttan üste ayrı düzlemlerde, kesikli kılavuzlar; `aday` katmanı son adaylar() sonucunu kullanır
 - Pafta teması: arter/cadde inceltildi, vurgu noktaları büyütüldü

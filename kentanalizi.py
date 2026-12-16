@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.10"
+SURUM = "0.11"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -996,3 +996,177 @@ def katmanli(alan, yer, dist, katmanlar=("su", "yesil", "yol", "aday"), format="
         except Exception:
             pass
     return ad
+
+
+# ================================================================ NÜFUS
+# WorldPop (CC BY 4.0), ~100 m. Önce 2019 "constrained" (yalnız yapılı alanlara dağıtılmış),
+# olmazsa 2020 BM uyarlamalı sürüm. Yalnızca çalışma alanı penceresi okunur.
+NUFUS_KAYNAKLAR = [
+    ("WorldPop 2019 (constrained)",
+     "https://worldpop-public-data.soton.ac.uk/GIS/Population/Global_2000_2020_Constrained/2019/TUR/tur_ppp_2019_constrained.tif"),
+    ("WorldPop 2020 (BM uyarlamalı)",
+     "https://data.worldpop.org/GIS/Population/Global_2000_2020/2020/TUR/tur_ppp_2020_UNadj.tif"),
+]
+NUFUS_ATIF = "Nüfus: WorldPop (CC BY 4.0)"
+
+
+def nufus(alan, yer, dist):
+    """Nüfus rasterı (kişi/hücre, ~100 m), çalışma alanı penceresi → (dizi, transform, kaynak adı)."""
+    import rasterio
+    from rasterio.windows import from_bounds
+    yol = _vy(alan, dist, "nufus", "tif")
+    if not os.path.exists(yol):
+        w, s_, e, n = ox.utils_geo.bbox_from_point(konum(yer), dist * 1.05)
+        for ad, url in NUFUS_KAYNAKLAR:
+            try:
+                print("İndiriliyor: nüfus —", ad)
+                with rasterio.open("/vsicurl/" + url) as src:
+                    pen = from_bounds(w, s_, e, n, src.transform).round_offsets().round_lengths()
+                    a = src.read(1, window=pen).astype("float32")
+                    if src.nodata is not None:
+                        a[a == src.nodata] = 0
+                    a[a < 0] = 0
+                    tr = src.window_transform(pen)
+                    prof = dict(driver="GTiff", height=a.shape[0], width=a.shape[1], count=1,
+                                dtype="float32", crs=src.crs, transform=tr, compress="deflate")
+                with rasterio.open(yol, "w", **prof) as d:
+                    d.write(a, 1)
+                    d.update_tags(kaynak=ad)
+                break
+            except Exception as ex:
+                print("  olmadı:", type(ex).__name__)
+        else:
+            raise RuntimeError("Nüfus verisi indirilemedi")
+    with rasterio.open(yol) as d:
+        return d.read(1), d.transform, d.tags().get("kaynak", "WorldPop")
+
+
+def _raster_noktalar(a, tr, crs, ad):
+    r, c = np.nonzero(np.isfinite(a))
+    xs, ys = tr * (c + 0.5, r + 0.5)
+    return gpd.GeoDataFrame({ad: a[r, c].astype(float)}, geometry=gpd.points_from_xy(xs, ys), crs=crs)
+
+
+# ================================================================ HEKZAGON ANALİZİ
+def _hex_izgara(kare, boyut, crs):
+    """Düz tepeli altıgen ızgara (UTM). boyut: altıgenin kenar uzunluğu ≈ merkez–köşe (m)."""
+    from shapely.geometry import Polygon
+    x0, y0, x1, y1 = kare.bounds
+    w, h = 2 * boyut, 3 ** 0.5 * boyut
+    hucreler = []
+    i = 0
+    x = x0
+    while x < x1 + w:
+        y = y0 + (h / 2 if i % 2 else 0)
+        while y < y1 + h:
+            hucreler.append(Polygon([(x + boyut * math.cos(math.radians(a)), y + boyut * math.sin(math.radians(a)))
+                                     for a in range(0, 360, 60)]))
+            y += h
+        x += 1.5 * boyut
+        i += 1
+    g = gpd.GeoDataFrame(geometry=hucreler, crs=crs)
+    g = g[g.intersects(kare)].clip(kare).reset_index(drop=True)
+    g["hex_no"] = range(1, len(g) + 1)
+    return g
+
+
+def hekzagon(alan, yer, dist, boyut=250, nufus_ekle=True, egim_ekle=True):
+    """Alanı altıgen hücrelere bölüp hücre başına göstergeler üretir.
+
+    Sütunlar: nufus, okul, saglik, ibadet, toplanma (adet), yol_km (taşıt yolu), yesil_ha,
+    ort_egim, aday_ha; türetilmiş: yesil_m2_kisi, okul_1000, saglik_1000 (1000 kişi başına).
+    """
+    merkez = konum(yer)
+    utm = gpd.GeoSeries(gpd.points_from_xy([merkez[1]], [merkez[0]]), crs=4326).estimate_utm_crs()
+    kare = calisma_alani(yer, dist)
+    kare_u = gpd.GeoSeries([kare], crs=4326).to_crs(utm).iloc[0]
+    hx = _hex_izgara(kare_u, boyut, utm)
+
+    def say(kat):
+        g = getir(alan, yer, dist, kat)
+        if not len(g):
+            return pd.Series(0, index=hx.index)
+        p = gpd.GeoDataFrame(geometry=g.to_crs(utm).geometry.representative_point(), crs=utm)
+        j = gpd.sjoin(p, hx[["hex_no", "geometry"]], predicate="within")
+        return hx["hex_no"].map(j.groupby("hex_no").size()).fillna(0).astype(int)
+
+    for kat in ("okul", "saglik", "ibadet", "toplanma"):
+        hx[kat] = say(kat)
+
+    y = getir(alan, yer, dist, "yol")
+    if len(y):
+        yu = y[y["sinif"].isin(["arter", "cadde", "sokak"])].to_crs(utm)
+        kes = gpd.overlay(yu[["geometry"]], hx[["hex_no", "geometry"]], how="intersection", keep_geom_type=True)
+        hx["yol_km"] = hx["hex_no"].map(kes.assign(l=kes.length).groupby("hex_no")["l"].sum() / 1000).fillna(0).round(2)
+    else:
+        hx["yol_km"] = 0.0
+
+    ye = getir(alan, yer, dist, "yesil")
+    ye = ye[ye.geom_type.isin(["Polygon", "MultiPolygon"])] if len(ye) else ye
+    if len(ye):
+        kes = gpd.overlay(ye.to_crs(utm)[["geometry"]], hx[["hex_no", "geometry"]], how="intersection")
+        hx["yesil_ha"] = hx["hex_no"].map(kes.assign(a=kes.area).groupby("hex_no")["a"].sum() / 1e4).fillna(0).round(2)
+    else:
+        hx["yesil_ha"] = 0.0
+
+    if nufus_ekle:
+        try:
+            a, tr, kaynak = nufus(alan, yer, dist)
+            import rasterio
+            with rasterio.open(_vy(alan, dist, "nufus", "tif")) as d:
+                ncrs = d.crs
+            pts = _raster_noktalar(a, tr, ncrs, "kisi").to_crs(utm)
+            j = gpd.sjoin(pts, hx[["hex_no", "geometry"]], predicate="within")
+            hx["nufus"] = hx["hex_no"].map(j.groupby("hex_no")["kisi"].sum()).fillna(0).round(0).astype(int)
+            print(f"Nüfus kaynağı: {kaynak} | alan toplamı ≈ {hx['nufus'].sum():,} kişi")
+        except Exception as ex:
+            print("Nüfus eklenemedi:", type(ex).__name__)
+            hx["nufus"] = np.nan
+
+    if egim_ekle:
+        try:
+            z, x0, y0, res = _dem_kare(alan, yer, dist)
+            _, _, dcrs = dem(alan, yer, dist)
+            e = egim(z, res)
+            tr_e = __import__("rasterio").transform.from_origin(x0, y0, res, res)
+            pts = _raster_noktalar(e, tr_e, dcrs, "egim").to_crs(utm)
+            j = gpd.sjoin(pts, hx[["hex_no", "geometry"]], predicate="within")
+            hx["ort_egim"] = hx["hex_no"].map(j.groupby("hex_no")["egim"].mean()).round(1)
+        except Exception as ex:
+            print("Eğim eklenemedi:", type(ex).__name__)
+            hx["ort_egim"] = np.nan
+
+    f = f"{_ck(alan, 'qgis')}/{alan}_{dist}_adaylar.geojson"
+    if os.path.exists(f):
+        ad = gpd.read_file(f).to_crs(utm)
+        kes = gpd.overlay(ad[["geometry"]], hx[["hex_no", "geometry"]], how="intersection")
+        hx["aday_ha"] = hx["hex_no"].map(kes.assign(a=kes.area).groupby("hex_no")["a"].sum() / 1e4).fillna(0).round(2)
+    else:
+        hx["aday_ha"] = 0.0
+
+    if "nufus" in hx and hx["nufus"].notna().any():
+        n = hx["nufus"].replace(0, np.nan)
+        hx["yesil_m2_kisi"] = (hx["yesil_ha"] * 1e4 / n).round(1)
+        hx["okul_1000"] = (hx["okul"] * 1000 / n).round(2)
+        hx["saglik_1000"] = (hx["saglik"] * 1000 / n).round(2)
+
+    hx["alan_ha"] = (hx.area / 1e4).round(2)
+    hx = hx.to_crs(4326)
+    hx.to_file(f"{_ck(alan, 'qgis')}/{alan}_{dist}_hex{boyut}.geojson", driver="GeoJSON")
+    hx.drop(columns="geometry").to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_hex{boyut}.csv",
+                                       index=False, encoding="utf-8-sig")
+    print(f"{len(hx)} altıgen (kenar {boyut} m) | kaydedildi: qgis/…_hex{boyut}.geojson, tablo/…_hex{boyut}.csv")
+    return hx
+
+
+def hex_harita(hx, sutun="nufus", renk="YlOrRd", yer=None):
+    """Hekzagon göstergesinin etkileşimli haritası (ör. nufus, yesil_m2_kisi, ort_egim, aday_ha)."""
+    if yer is None:
+        c = hx.union_all().centroid if hasattr(hx, "union_all") else hx.unary_union.centroid
+        yer = (c.y, c.x)
+    m = folium.Map(location=konum(yer), zoom_start=13, tiles=None)
+    for ad, url in ALTLIKLAR.items():
+        folium.TileLayer(url, attr=f"Esri | {ATIF} | {NUFUS_ATIF}", name=ad, show=(ad == "Açık gri")).add_to(m)
+    hx.explore(m=m, column=sutun, cmap=renk, style_kwds={"weight": 0.3, "fillOpacity": 0.7}, name=sutun)
+    folium.LayerControl().add_to(m)
+    return m

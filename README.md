@@ -48,6 +48,9 @@ ka.harita(ALAN, YER, R)
 | `katmanli(alan, yer, dist, katmanlar)` | Patlatılmış izometrik katman posteri |
 | `topografya(alan, yer, dist)` | Yükseklik, eğim istatistikleri ve eğim sınıfları |
 | `adaylar(alan, yer, dist, esik, su_m, yapi_m)` | Geoteknik inceleme adayı bölgeler (eğimli + su yapısına ve yapılaşmaya yakın) |
+| `hekzagon(alan, yer, dist, boyut)` | Altıgen hücre başına nüfus, hizmet, yeşil, eğim, aday göstergeleri |
+| `hex_harita(hx, sutun)` | Gösterge haritası |
+| `nufus(alan, yer, dist)` | WorldPop nüfus rasterı |
 | `baglam(alan, yer, dist)` | Bölgesel jeoloji (Macrostrat) ve NASA heyelan duyarlılığı dağılımı |
 | `jeoloji(yer)` | Noktadaki jeolojik birimler, ayrıntılıdan kabaya |
 | `dik_alanlar(alan, yer, dist, esik)` | Eşikten dik DEM hücreleri |
@@ -89,4 +92,4 @@ kentanalizi/
 
 ## Atıf
 
-Veri © OpenStreetMap katkıcıları (ODbL). Yükseklik: Copernicus DEM GLO-30 © DLR e.V., Airbus DS; AB ve ESA. Jeoloji: Macrostrat (CC BY 4.0). Heyelan duyarlılığı: NASA GSFC, Stanley ve Kirschbaum (2017). Üretilen görsellerde atıf zorunludur; poster motoru otomatik ekler.
+Veri © OpenStreetMap katkıcıları (ODbL). Yükseklik: Copernicus DEM GLO-30 © DLR e.V., Airbus DS; AB ve ESA. Jeoloji: Macrostrat (CC BY 4.0). Nüfus: WorldPop (CC BY 4.0). Heyelan duyarlılığı: NASA GSFC, Stanley ve Kirschbaum (2017). Üretilen görsellerde atıf zorunludur; poster motoru otomatik ekler.
