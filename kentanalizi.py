@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.5"
+SURUM = "0.5.1"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -21,6 +21,12 @@ KOK = os.environ.get("KENTANALIZI_KOK", "/content/drive/MyDrive/kentanalizi")
 VERI, CIKTI = f"{KOK}/veri", f"{KOK}/cikti"
 for _d in (VERI, CIKTI):
     os.makedirs(_d, exist_ok=True)
+
+# Drive'daki eski (0.1–0.4) modül dosyası artık kullanılmıyor; bir kez temizlenir.
+_eski = f"{KOK}/kentanalizi.py"
+if KOK.startswith("/content/drive") and os.path.exists(_eski):
+    os.remove(_eski)
+    print("Eski modül dosyası silindi:", _eski)
 
 ATIF = "Veri © OpenStreetMap katkıcıları (ODbL)"
 

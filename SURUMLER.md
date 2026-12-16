@@ -1,5 +1,8 @@
 # Sürümler
 
+## 0.5.1
+- Drive'daki eski modül dosyası otomatik silinir
+
 ## 0.5 — 16.12.2026
 - GitHub'a taşındı; Colab her açılışta güncel kodu çeker
 - Yol ağı sınıflandı: arter, cadde, sokak, servis, yaya (`km_km2` yoğunluk sütunu)
