@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.12"
+SURUM = "0.13"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -428,12 +428,50 @@ def _tema(ad, renk):
              ("yol:arter", "cizgi", dict(color="#3d342c", lw=0.6)),
              ("demiryolu", "cizgi", dict(color="#3d342c", lw=0.35, ls=(0, (3, 2))))]
         return z, c, "#5b5148", False, False
-    raise ValueError(f"Tema yok: {ad}. Seçenekler: pafta, monokrom, gece, nolli, topo")
+    if ad == "eskiz":      # kalem eskizi: titreşimli çift geçişli çizgiler, taramalı dokular
+        z = "#f5f1e8"
+        m = renk or "#2a2826"
+        c = [("tarim", "alan", dict(fc="none", ec=_karis(m, z, 0.6), hatch="////")),
+             ("yesil", "alan", dict(fc="none", ec=_karis(m, z, 0.45), hatch="...")),
+             ("sanayi", "alan", dict(fc="none", ec=_karis(m, z, 0.5), hatch="xxx")),
+             ("su", "alan", dict(fc="none", ec=_karis(m, z, 0.35), hatch="----")),
+             ("su", "cizgi", dict(color=m, lw=0.45, titret=2.0, alpha=0.8)),
+             ("bina", "kontur", dict(color=m, lw=0.22, titret=0.8, alpha=0.85)),
+             ("bina", "alan", dict(fc="none", ec=_karis(m, z, 0.3), hatch="//////")),
+             ("yol:sokak", "cizgi", dict(color=m, lw=0.2, titret=1.5, alpha=0.55)),
+             ("yol:sokak", "cizgi", dict(color=m, lw=0.15, titret=1.5, alpha=0.45)),
+             ("yol:cadde", "cizgi", dict(color=m, lw=0.35, titret=2.0, alpha=0.75)),
+             ("yol:cadde", "cizgi", dict(color=m, lw=0.25, titret=2.0, alpha=0.6)),
+             ("yol:arter", "cizgi", dict(color=m, lw=0.55, titret=2.5, alpha=0.85)),
+             ("yol:arter", "cizgi", dict(color=m, lw=0.4, titret=2.5, alpha=0.7)),
+             ("demiryolu", "cizgi", dict(color=m, lw=0.35, titret=1.0, ls=(0, (3, 2))))]
+        return z, c, _karis(m, z, 0.35), False, False
+    raise ValueError(f"Tema yok: {ad}. Seçenekler: pafta, monokrom, gece, nolli, topo, eskiz")
+
+
+def _titret(g, sigma, adim=30.0):
+    """Çizgileri sık noktalara böler ve küçük rastgele sapma ekler (kalem eli etkisi). Metre cinsinden."""
+    import shapely
+    rng = np.random.default_rng()
+    geo = shapely.segmentize(g.geometry.values, adim)
+    geo = shapely.transform(geo, lambda c: c + rng.normal(0, sigma, c.shape))
+    return g.set_geometry(gpd.GeoSeries(geo, crs=g.crs, index=g.index))
 
 
 def _ciz(ax, gdf, tur, stil, olcek, gid, z):
     if gdf is None or not len(gdf):
         return
+    if tur == "kontur":
+        g = gdf[gdf.geom_type.isin(["Polygon", "MultiPolygon"])]
+        if not len(g):
+            return
+        gdf = g.set_geometry(g.geometry.boundary)
+        tur = "cizgi"
+    if tur == "cizgi" and stil.get("titret"):
+        g = gdf[gdf.geom_type.isin(["LineString", "MultiLineString"])]
+        if not len(g):
+            return
+        gdf = _titret(g, stil["titret"])
     if tur == "alan":
         g = gdf[gdf.geom_type.isin(["Polygon", "MultiPolygon"])]
         if not len(g):
@@ -446,7 +484,7 @@ def _ciz(ax, gdf, tur, stil, olcek, gid, z):
         if not len(g):
             return
         g.plot(ax=ax, color=stil["color"], linewidth=stil["lw"] * olcek, linestyle=stil.get("ls", "-"),
-               capstyle="round", joinstyle="round", zorder=z)
+               capstyle="round", joinstyle="round", alpha=stil.get("alpha", 1.0), zorder=z)
     else:  # nokta
         g = gdf.copy()
         g["geometry"] = g.geometry.representative_point()
@@ -458,7 +496,7 @@ def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vu
            bina=None, izgara=None, izgara_m=1000, kenar=0.0, ust_bosluk=0.0, onizleme=True):
     """Yazısız, katmanlı estetik harita üretir; SVG + PDF + PNG olarak kaydeder.
 
-    tema       : pafta | monokrom | gece | nolli | topo
+    tema       : pafta | monokrom | gece | nolli | topo | eskiz
     format     : ig (3:4) | kare | dikey (9:16) | A4 | A3 | A2
     renk       : monokrom/gece/topo ana rengi (ör. "#1d4e89")
     vurgu      : öne çıkarılacak katmanlar, ör. ["saglik", "okul"]

@@ -1,5 +1,8 @@
 # Sürümler
 
+## 0.13
+- `eskiz` poster teması: düşük frekanslı titreşimli, çift geçişli kalem çizgileri; taramalı dokular; bina konturları (`bina=True` ile)
+
 ## 0.12
 - `rapor()`: tüm analizleri tek bağımsız HTML raporda toplar (alan özeti, uyarılar, topografya, jeolojik bağlam, inceleme adayları, hekzagon göstergeleri ve hizmet eksikliği özeti, posterler, atıflar, sınırlar) → `cikti/<alan>/rapor/`
 
