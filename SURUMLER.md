@@ -1,5 +1,9 @@
 # Sürümler
 
+## 0.21.2 — sağlamlaştırma
+- Sondaj, laboratuvar ve çökme tabloları Türkçe Excel CSV'lerini okur (; ayırıcı, virgüllü ondalık, Windows-1254); Excel (.xlsx) da desteklenir
+- Zemin haritasında eksik Vs30 değeri hata vermez
+
 ## 0.21.1 — sağlamlaştırma
 - Geçersiz geometriler (OSM'de kendini kesen poligonlar) okumada otomatik onarılır; kırpma/kesişim hataları önlenir
 - `vs30()` sonucu önbelleğe alınır (rapor, adaylar, sondaj ve zemin teması tekrar hesaplamaz); `yeniden=True` ile zorlanır

@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.21.1"
+SURUM = "0.21.2"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -152,6 +152,28 @@ def konum(yer):
                              f"ya da (enlem, boylam) verin.") from None
         print(f"{yer} → {_konumlar[yer]}")
     return _konumlar[yer]
+
+
+def _tablo_oku(yol, sayisal=()):
+    """CSV/Excel okur; Türkçe Excel CSV'lerini (; ayırıcı, virgüllü ondalık, Windows-1254) de tanır."""
+    if str(yol).lower().endswith((".xlsx", ".xls")):
+        t = pd.read_excel(yol)
+    else:
+        t = None
+        for kod in ("utf-8-sig", "cp1254", "latin-1"):
+            try:
+                t = pd.read_csv(yol, sep=None, engine="python", encoding=kod)
+                break
+            except UnicodeDecodeError:
+                continue
+        if t is None:
+            raise ValueError(f"Dosya okunamadı: {yol}")
+    t.columns = [str(c).strip() for c in t.columns]
+    for c in sayisal:
+        if c in t.columns and not pd.api.types.is_numeric_dtype(t[c]):
+            t[c] = pd.to_numeric(t[c].astype(str).str.strip().str.replace(",", ".", regex=False)
+                                 .replace({"": None, "nan": None}), errors="coerce")
+    return t
 
 
 def yol_sinifi(highway):
@@ -1833,7 +1855,7 @@ def zemin_harita(alan, yer, dist, zemin=None):
         folium.TileLayer(url, attr=f"Esri | {ATIF} | {DEM_ATIF}", name=ad, show=(ad == "Açık gri")).add_to(m)
     for sinif, grp in zemin.groupby("sinif"):
         grp.explore(m=m, color=TBDY_RENK.get(sinif, "#888"), style_kwds={"fillOpacity": 0.55, "weight": 0.5},
-                    name=f"{sinif} (Vs30≈{int(grp['vs30_ort'].iloc[0])} m/s)")
+                    name=f"{sinif} (Vs30≈{grp['vs30_ort'].iloc[0]:.0f} m/s)" if pd.notna(grp['vs30_ort'].iloc[0]) else sinif)
     folium.LayerControl().add_to(m)
     return m
 
@@ -1893,8 +1915,7 @@ def sondaj(alan, yer=None, dist=None, yol=None, grafik=True):
     yol = yol or f"{VERI}/{alan}/{alan}_sondaj.csv"
     if not os.path.exists(yol):
         raise FileNotFoundError(f"Sondaj dosyası yok: {yol} — önce ka.sondaj_sablon('{alan}') ile şablon oluşturun.")
-    t = pd.read_excel(yol) if yol.lower().endswith((".xlsx", ".xls")) else pd.read_csv(yol)
-    t.columns = [str(c).strip() for c in t.columns]
+    t = _tablo_oku(yol, ["enlem", "boylam", "derinlik_m", "N", "yass_m", "CE", "CB", "CS", "CR"])
     eksik = [c for c in ["kuyu", "enlem", "boylam", "derinlik_m", "N"] if c not in t.columns]
     if eksik:
         raise ValueError(f"Eksik sütun: {eksik}. Beklenen: {SONDAJ_SUTUN}")
@@ -2032,8 +2053,7 @@ def sisme(veri):
     veri: DataFrame ya da CSV/Excel yolu; sütunlar LAB_SUTUN (zorunlu: w, LL; PI yoksa LL−PL;
           kil_yuzde yoksa PI/aktivite). → numune başına tablo
     """
-    t = veri if isinstance(veri, pd.DataFrame) else (
-        pd.read_excel(veri) if str(veri).lower().endswith((".xlsx", ".xls")) else pd.read_csv(veri))
+    t = veri if isinstance(veri, pd.DataFrame) else _tablo_oku(veri, LAB_SUTUN[1:])
     t = t.copy()
     for c in LAB_SUTUN[2:]:
         t[c] = pd.to_numeric(t[c], errors="coerce") if c in t.columns else np.nan
@@ -2141,7 +2161,7 @@ def _cokme_noktalari(alan, yer, dist):
     parcalar = []
     f = f"{VERI}/{alan}/{alan}_obruk.csv"
     if os.path.exists(f):
-        t = pd.read_csv(f).dropna(subset=["enlem", "boylam"])
+        t = _tablo_oku(f, ["enlem", "boylam", "kesinlik_m"]).dropna(subset=["enlem", "boylam"])
         if len(t):
             parcalar.append(gpd.GeoDataFrame(t, geometry=gpd.points_from_xy(t["boylam"], t["enlem"]), crs=4326))
     try:

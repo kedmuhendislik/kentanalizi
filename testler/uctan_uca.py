@@ -92,6 +92,13 @@ pd.DataFrame(pd_rows, columns=ka.SONDAJ_SUTUN).to_csv(f"{ka.VERI}/{A}/{A}_sondaj
 pd.DataFrame([["Test çökme", Y[0] + 0.002, Y[1] + 0.001, "test", 50, ""]], columns=ka.OBRUK_SUTUN).to_csv(
     f"{ka.VERI}/{A}/{A}_obruk.csv", index=False)
 
+# Türkçe Excel biçimli sondaj CSV'si (; ayırıcı, virgüllü ondalık, Windows-1254, Türkçe karakterli kuyu adı)
+os.makedirs(f"{ka.VERI}/excel", exist_ok=True)
+with open(f"{ka.VERI}/excel/excel_sondaj.csv", "w", encoding="cp1254") as fh:
+    fh.write("kuyu;enlem;boylam;derinlik_m;N;zemin;yass_m;CE;CB;CS;CR\n")
+    for d, n in [("1,5", 10), ("3,0", 14), ("4,5", 18)]:
+        fh.write(f"ŞK-1;37,8812;41,1351;{d};{n};CL;2,5;1;1;1,2;0,85\n")
+
 # ---- testler
 ADIMLAR = [
     ("durum", lambda: ka.durum()),
@@ -108,6 +115,9 @@ ADIMLAR = [
     ("sondaj_sablon", lambda: ka.sondaj_sablon("bos_alan")),
     ("sondaj", lambda: ka.sondaj(A, Y, R)),
     ("sondaj_harita", lambda: ka.sondaj_harita(A, Y, R)),
+    ("sondaj_turkce_excel", lambda: (lambda k: k if (k["kuyu"].iloc[0] == "ŞK-1" and abs(k["yass_m"].iloc[0] - 2.5) < 1e-9
+                                                       and k["son_derinlik_m"].iloc[0] == 4.5) else (_ for _ in ()).throw(
+        AssertionError("Türkçe Excel CSV yanlış okundu")))(ka.sondaj("excel", grafik=False))),
     ("lab_sablon_sisme", lambda: ka.sisme(ka.lab_sablon(A))),
     ("obruk", lambda: ka.obruk(A, Y, R)),
     ("obruk_harita", lambda: ka.obruk_harita(A, Y, R)),
