@@ -1,5 +1,13 @@
 # Sürümler
 
+## 0.7 — 16.12.2026
+- Drive klasör düzeni: `veri/<alan>/`, `cikti/<alan>/{tablo,qgis,poster}`; eski dosyalar otomatik taşınır, BENIOKU.txt
+- Özet tablosu CSV olarak kaydedilir
+- `dem()`: Copernicus GLO-30 yükseklik modeli (UTM, 30 m, önbellekli)
+- `topografya()`: yükseklik/eğim istatistikleri, eğim sınıfı yüzdeleri, eğim haritası
+- `topo` poster teması: rölyef gölgesi + ince/ana eş yükselti eğrileri (SVG'de vektör)
+- Renkli posterlerde dosya adına renk kodu eklenir
+
 ## 0.6 — 16.12.2026
 - `poster()` motoru: pafta, monokrom, gece, nolli temaları
 - Formatlar: ig (3:4), kare, dikey (9:16), A4, A3, A2 — 300 dpi

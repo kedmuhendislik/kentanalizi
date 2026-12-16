@@ -21,7 +21,7 @@ Koordinat ya da yer adı verilir; araç OpenStreetMap'ten kent katmanlarını in
 # Başlat
 from google.colab import drive
 drive.mount('/content/drive')
-!pip install osmnx -q
+!pip install osmnx rasterio -q
 !rm -rf /content/kod && git clone -q --depth 1 https://github.com/kedmuhendislik/kentanalizi /content/kod
 import sys, importlib
 sys.path.insert(0, '/content/kod')
@@ -45,6 +45,8 @@ ka.harita(ALAN, YER, R)
 | `yenile(alan, dist, katmanlar)` | Önbelleği silip güncel veriyi indirir |
 | `durum()` | Sürüm ve önbellekteki katmanlar |
 | `poster(alan, yer, dist, tema, format)` | Estetik harita |
+| `topografya(alan, yer, dist)` | Yükseklik, eğim istatistikleri ve eğim sınıfları |
+| `dem(alan, yer, dist)` | Copernicus 30 m yükseklik modeli (UTM, önbellekli) |
 
 ### Poster
 
@@ -54,7 +56,7 @@ ka.poster(ALAN, YER, R, tema="monokrom", format="A3", renk="#1d4e89", kenar=0.05
 ka.poster(ALAN, YER, 1500, tema="nolli", format="kare")
 ```
 
-- **tema:** `pafta` (analitik, tarama desenli) · `monokrom` (tek renk zemin, beyaz ana ağ) · `gece` (koyu zemin, parlak tek renk, km ızgarası) · `nolli` (figür-zemin, binalar siyah)
+- **tema:** `topo` (rölyef gölgesi + eş yükselti eğrileri; `renk` ile palet) · `pafta` (analitik, tarama desenli) · `monokrom` (tek renk zemin, beyaz ana ağ) · `gece` (koyu zemin, parlak tek renk, km ızgarası) · `nolli` (figür-zemin, binalar siyah)
 - **format:** `ig` 3:4 · `kare` · `dikey` 9:16 · `A4` · `A3` · `A2` (300 dpi)
 - **renk**, **vurgu**, **vurgu_renk**, **bina**, **izgara**, **kenar**, **ust_bosluk** ile ayarlanır
 - Çıktı: Drive'da `kentanalizi/cikti/poster/`. SVG'de her katman ayrı grup (`yol_arter`, `su`, `vurgu_saglik_nokta`, `atif` …)
@@ -62,11 +64,23 @@ ka.poster(ALAN, YER, 1500, tema="nolli", format="kare")
 
 `yer`: `(enlem, boylam)` ya da `"Hasankeyf, Batman"` gibi yer adı. `dist`: merkezden metre; çalışma alanı kenarı `2×dist` olan karedir.
 
+## Drive klasör düzeni
+
+```
+kentanalizi/
+  veri/<alan>/          indirilen katmanlar (önbellek)
+  cikti/<alan>/tablo    özet ve eğim tabloları (CSV)
+  cikti/<alan>/qgis     GeoPackage
+  cikti/<alan>/poster   SVG, PDF, PNG
+```
+
 ## Sınırlar
+
+- Yükseklik modeli 30 m çözünürlüklüdür: bölge ve mahalle ölçeği içindir; parsel/proje hesabında halihazır harita veya yerinde ölçüm gerekir.
 
 - Veri OSM'nin doluluğu kadar doğrudur; eksik katmanlar uyarı olarak raporlanır.
 - Kapalı kurumsal yerleşkeler (ör. tek parça büyük sanayi poligonları) ayrıca işaretlenir; sahada doğrulanmalıdır.
 
 ## Atıf
 
-Veri © OpenStreetMap katkıcıları (ODbL). Üretilen görsellerde bu atıf zorunludur.
+Veri © OpenStreetMap katkıcıları (ODbL). Yükseklik: Copernicus DEM GLO-30 © DLR e.V., Airbus DS; AB ve ESA. Üretilen görsellerde atıf zorunludur; poster motoru otomatik ekler.

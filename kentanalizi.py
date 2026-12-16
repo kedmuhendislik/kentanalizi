@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.6"
+SURUM = "0.7"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -27,6 +27,64 @@ _eski = f"{KOK}/kentanalizi.py"
 if KOK.startswith("/content/drive") and os.path.exists(_eski):
     os.remove(_eski)
     print("Eski modül dosyası silindi:", _eski)
+
+# ---------------------------------------------------------------- klasör düzeni
+#   kentanalizi/
+#     veri/<alan>/<alan>_<dist>_<katman>.geojson | .graphml | _dem.tif
+#     cikti/<alan>/tablo | qgis | poster
+import re as _re
+import shutil as _sh
+
+_DESEN = _re.compile(r"^(.+?)_(\d+)_(.+)\.(geojson|graphml|tif)$")
+
+
+def _vy(alan, dist, katman, uz="geojson"):
+    d = f"{VERI}/{alan}"
+    os.makedirs(d, exist_ok=True)
+    return f"{d}/{alan}_{dist}_{katman}.{uz}"
+
+
+def _ck(alan, tur):
+    d = f"{CIKTI}/{alan}/{tur}"
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _duzenle():
+    """Eski düz yerleşimdeki dosyaları alan klasörlerine taşır (bir kez)."""
+    tasinan = 0
+    for f in os.listdir(VERI):
+        m = _DESEN.match(f)
+        if m and os.path.isfile(f"{VERI}/{f}"):
+            os.makedirs(f"{VERI}/{m.group(1)}", exist_ok=True)
+            _sh.move(f"{VERI}/{f}", f"{VERI}/{m.group(1)}/{f}")
+            tasinan += 1
+    for f in os.listdir(CIKTI):
+        m = _re.match(r"^(.+?)_(\d+)\.gpkg$", f)
+        if m:
+            _sh.move(f"{CIKTI}/{f}", f"{_ck(m.group(1), 'qgis')}/{f}")
+            tasinan += 1
+    eski_poster = f"{CIKTI}/poster"
+    if os.path.isdir(eski_poster):
+        for f in os.listdir(eski_poster):
+            alan = f.split("_")[0]
+            _sh.move(f"{eski_poster}/{f}", f"{_ck(alan, 'poster')}/{f}")
+            tasinan += 1
+        os.rmdir(eski_poster)
+    benioku = f"{KOK}/BENIOKU.txt"
+    if not os.path.exists(benioku):
+        with open(benioku, "w", encoding="utf-8") as fh:
+            fh.write("kentanalizi — Drive klasör düzeni\n\n"
+                     "veri/<alan>/     indirilen katmanlar (önbellek; silinirse yeniden iner)\n"
+                     "cikti/<alan>/tablo   özet tabloları (CSV)\n"
+                     "cikti/<alan>/qgis    QGIS GeoPackage dosyaları\n"
+                     "cikti/<alan>/poster  posterler (SVG, PDF, PNG)\n\n"
+                     "Kod: github.com/kedmuhendislik/kentanalizi\n")
+    if tasinan:
+        print(f"Klasör düzeni güncellendi: {tasinan} dosya taşındı.")
+
+
+_duzenle()
 
 ATIF = "Veri © OpenStreetMap katkıcıları (ODbL)"
 
@@ -123,7 +181,7 @@ def _bos():
 # ---------------------------------------------------------------- veri
 def getir(alan, yer, dist, katman):
     """Katmanı Drive önbelleğinden okur; yoksa indirip kaydeder."""
-    yol = f"{VERI}/{alan}_{dist}_{katman}.geojson"
+    yol = _vy(alan, dist, katman)
     if os.path.exists(yol):
         gdf = gpd.read_file(yol)
     else:
@@ -159,18 +217,25 @@ def _indir_katman(yer, dist, katman, yol):
 def yenile(alan, dist, katmanlar):
     """Önbellekteki katmanları siler; sonraki çağrıda güncel veri iner."""
     for k in katmanlar:
-        for uz in (".geojson", ".graphml"):
-            f = f"{VERI}/{alan}_{dist}_{k}{uz}"
+        for uz in ("geojson", "graphml", "tif"):
+            f = _vy(alan, dist, k, uz)
             if os.path.exists(f):
                 os.remove(f)
                 print("silindi:", f)
 
 
 def durum():
-    dosyalar = sorted(f for f in os.listdir(VERI) if f.endswith(".geojson"))
-    print(f"kentanalizi {SURUM} | önbellek: {len(dosyalar)} katman | {VERI}")
-    for f in dosyalar:
-        print("  ", f)
+    print(f"kentanalizi {SURUM} | {KOK}")
+    for alan in sorted(os.listdir(VERI)):
+        d = f"{VERI}/{alan}"
+        if not os.path.isdir(d):
+            continue
+        dosyalar = sorted(f for f in os.listdir(d) if f.endswith((".geojson", ".tif")))
+        print(f"  veri/{alan}: {len(dosyalar)} katman")
+        cd = f"{CIKTI}/{alan}"
+        if os.path.isdir(cd):
+            for tur in sorted(os.listdir(cd)):
+                print(f"  cikti/{alan}/{tur}: {len(os.listdir(f'{cd}/{tur}'))} dosya")
 
 
 # ---------------------------------------------------------------- ölçüm
@@ -222,7 +287,9 @@ def ozet(alan, yer, dist, katmanlar=None):
     print(f"Çalışma alanı: {km2:.1f} km² (kare, kenar {2*dist/1000:.1f} km)")
     for u in uyarilar:
         print("⚠", u)
-    return pd.DataFrame(satirlar)
+    tablo = pd.DataFrame(satirlar)
+    tablo.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_ozet.csv", index=False, encoding="utf-8-sig")
+    return tablo
 
 
 # ---------------------------------------------------------------- çıktılar
@@ -250,7 +317,7 @@ def harita(alan, yer, dist, katmanlar=None):
 def disa_aktar(alan, yer, dist, katmanlar=None):
     """Tüm katmanları QGIS için tek GeoPackage dosyasına yazar."""
     katmanlar = katmanlar or VARSAYILAN
-    yol = f"{CIKTI}/{alan}_{dist}.gpkg"
+    yol = f"{_ck(alan, 'qgis')}/{alan}_{dist}.gpkg"
     if os.path.exists(yol):
         os.remove(yol)
     for k in katmanlar:
@@ -341,7 +408,14 @@ def _tema(ad, renk):
         c = [("su", "alan", dict(fc="#a9b6b9")), ("su", "cizgi", dict(color="#a9b6b9", lw=0.8)),
              ("bina", "alan", dict(fc="#121212"))]
         return z, c, "#6f6c66", False, True
-    raise ValueError(f"Tema yok: {ad}. Seçenekler: pafta, monokrom, gece, nolli")
+    if ad == "topo":       # rölyef + eş yükselti eğrileri (raster gölge + vektör eğri)
+        z = "#efe9dc"
+        c = [("su", "alan", dict(fc="#9db7bf")), ("su", "cizgi", dict(color="#7f9ea8", lw=0.7)),
+             ("yol:cadde", "cizgi", dict(color="#5b5148", lw=0.3)),
+             ("yol:arter", "cizgi", dict(color="#3d342c", lw=0.6)),
+             ("demiryolu", "cizgi", dict(color="#3d342c", lw=0.35, ls=(0, (3, 2))))]
+        return z, c, "#5b5148", False, False
+    raise ValueError(f"Tema yok: {ad}. Seçenekler: pafta, monokrom, gece, nolli, topo")
 
 
 def _ciz(ax, gdf, tur, stil, olcek, gid, z):
@@ -371,9 +445,9 @@ def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vu
            bina=None, izgara=None, izgara_m=1000, kenar=0.0, ust_bosluk=0.0, onizleme=True):
     """Yazısız, katmanlı estetik harita üretir; SVG + PDF + PNG olarak kaydeder.
 
-    tema       : pafta | monokrom | gece | nolli
+    tema       : pafta | monokrom | gece | nolli | topo
     format     : ig (3:4) | kare | dikey (9:16) | A4 | A3 | A2
-    renk       : monokrom/gece ana rengi (ör. "#1d4e89")
+    renk       : monokrom/gece/topo ana rengi (ör. "#1d4e89")
     vurgu      : öne çıkarılacak katmanlar, ör. ["saglik", "okul"]
     bina       : bina katmanını çiz (nolli/gece için varsayılan açık; büyük alanda yavaş)
     izgara     : km ızgarası (gece için varsayılan açık)
@@ -419,6 +493,11 @@ def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vu
     ax.set_aspect("equal")
     ax.axis("off")
 
+    atif = ATIF
+    if tema == "topo":
+        _topo_ciz(ax, alan, yer, dist, olcek, renk)
+        atif = f"{ATIF} | {DEM_ATIF}"
+
     z = 1
     for kay, tur, stil in cizim:
         kat = kay.split(":")[0]
@@ -447,13 +526,12 @@ def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vu
         lc.set_gid("izgara")
         ax.add_collection(lc)
 
-    t = fig.text(1 - (k / win) - 0.012, (k / hin) + 0.008, ATIF, ha="right", va="bottom",
+    t = fig.text(1 - (k / win) - 0.012, (k / hin) + 0.008, atif, ha="right", va="bottom",
                  fontsize=3.2 * olcek, color=atif_renk, alpha=0.85)
     t.set_gid("atif")
 
-    klasor = f"{CIKTI}/poster"
-    os.makedirs(klasor, exist_ok=True)
-    ad = f"{klasor}/{alan}_{dist}_{tema}_{format}"
+    ek = f"_{renk.lstrip('#')}" if renk else ""
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_{tema}_{format}{ek}"
     for uz in ("svg", "pdf"):
         fig.savefig(f"{ad}.{uz}", facecolor=zemin)
     fig.savefig(f"{ad}.png", dpi=300, facecolor=zemin)
@@ -465,3 +543,142 @@ def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vu
         except Exception:
             pass
     return ad
+
+
+
+# ================================================================ TOPOGRAFYA
+# Copernicus GLO-30 sayısal yüzey modeli (30 m). Bölge/mahalle ölçeği içindir;
+# parsel/proje ölçeğinde halihazır harita veya yerinde ölçüm gerekir.
+import numpy as np
+from matplotlib.colors import LightSource, LinearSegmentedColormap, Normalize
+
+DEM_ATIF = "Yükseklik: Copernicus DEM GLO-30 © DLR e.V., Airbus DS; AB ve ESA"
+DEM_URL = "https://copernicus-dem-30m.s3.amazonaws.com/{n}/{n}.tif"
+DEM_NOT = "30 m çözünürlük: bölge ölçeği içindir, parsel/proje hesabında kullanılmaz."
+EGIM_SINIFLARI = [(0, 5, "düz (0–5°)"), (5, 15, "hafif (5–15°)"),
+                  (15, 30, "dik (15–30°)"), (30, 90, "çok dik (>30°)")]
+
+
+def _dem_karo(lat, lon):
+    ns, ew = ("N" if lat >= 0 else "S"), ("E" if lon >= 0 else "W")
+    n = f"Copernicus_DSM_COG_10_{ns}{abs(lat):02d}_00_{ew}{abs(lon):03d}_00_DEM"
+    return DEM_URL.format(n=n)
+
+
+def dem(alan, yer, dist):
+    """Yükseklik modelini indirir (UTM, 30 m), önbelleğe alır → (z, transform, crs)."""
+    import rasterio
+    from rasterio.merge import merge
+    from rasterio.warp import reproject, Resampling, calculate_default_transform
+    yol = _vy(alan, dist, "dem", "tif")
+    if not os.path.exists(yol):
+        print("İndiriliyor: yükseklik modeli (Copernicus GLO-30)")
+        w, s_, e, n = ox.utils_geo.bbox_from_point(konum(yer), dist * 1.15)
+        karolar = [(la, lo) for la in range(math.floor(s_), math.floor(n) + 1)
+                   for lo in range(math.floor(w), math.floor(e) + 1)]
+        kaynaklar = [rasterio.open("/vsicurl/" + _dem_karo(la, lo)) for la, lo in karolar]
+        mozaik, tr = merge(kaynaklar, bounds=(w, s_, e, n))
+        kcrs = kaynaklar[0].crs
+        for kk in kaynaklar:
+            kk.close()
+        merkez = konum(yer)
+        utm = gpd.GeoSeries(gpd.points_from_xy([merkez[1]], [merkez[0]]), crs=4326).estimate_utm_crs()
+        dtr, W, H = calculate_default_transform(kcrs, utm, mozaik.shape[2], mozaik.shape[1],
+                                                left=w, bottom=s_, right=e, top=n, resolution=30)
+        out = np.full((H, W), np.nan, dtype="float32")
+        reproject(mozaik[0].astype("float32"), out, src_transform=tr, src_crs=kcrs,
+                  dst_transform=dtr, dst_crs=utm, resampling=Resampling.bilinear, dst_nodata=np.nan)
+        with rasterio.open(yol, "w", driver="GTiff", height=H, width=W, count=1, dtype="float32",
+                           crs=utm, transform=dtr, nodata=np.nan, compress="deflate") as d:
+            d.write(out, 1)
+    with rasterio.open(yol) as d:
+        return d.read(1), d.transform, d.crs
+
+
+def _dem_kare(alan, yer, dist):
+    """DEM'i çalışma karesine kırpar → (z, x0, y0, çözünürlük)."""
+    z, tr, crs = dem(alan, yer, dist)
+    merkez = konum(yer)
+    cx, cy = gpd.GeoSeries(gpd.points_from_xy([merkez[1]], [merkez[0]]), crs=4326).to_crs(crs).iloc[0].coords[0]
+    res = tr.a
+    c0 = max(int((cx - dist - tr.c) / res), 0)
+    c1 = min(int((cx + dist - tr.c) / res) + 1, z.shape[1])
+    r0 = max(int((tr.f - (cy + dist)) / res), 0)
+    r1 = min(int((tr.f - (cy - dist)) / res) + 1, z.shape[0])
+    return z[r0:r1, c0:c1], tr.c + c0 * res, tr.f - r0 * res, res
+
+
+def egim(z, res=30):
+    gy, gx = np.gradient(z, res, res)
+    return np.degrees(np.arctan(np.hypot(gx, gy)))
+
+
+def topografya(alan, yer, dist, harita_goster=True):
+    """Yükseklik ve eğim istatistikleri; eğim sınıfı yüzdeleri. Tablo CSV olarak kaydedilir."""
+    z, x0, y0, res = _dem_kare(alan, yer, dist)
+    e = egim(z, res)
+    gecerli = ~np.isnan(z)
+    print(f"Yükseklik: en düşük {np.nanmin(z):.0f} m | en yüksek {np.nanmax(z):.0f} m | "
+          f"ortalama {np.nanmean(z):.0f} m | rölyef {np.nanmax(z) - np.nanmin(z):.0f} m")
+    print(f"Eğim: ortalama {np.nanmean(e):.1f}° | en fazla {np.nanmax(e):.1f}°")
+    print("⚠", DEM_NOT)
+    satirlar = []
+    for a, b, ad in EGIM_SINIFLARI:
+        oran = ((e >= a) & (e < b) & gecerli).sum() / gecerli.sum()
+        satirlar.append({"egim_sinifi": ad, "oran_%": round(oran * 100, 1),
+                         "alan_ha": round(oran * gecerli.sum() * res * res / 1e4, 1)})
+    tablo = pd.DataFrame(satirlar)
+    tablo.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_egim.csv", index=False, encoding="utf-8-sig")
+    if harita_goster:
+        try:
+            from IPython.display import display
+            fig = Figure(figsize=(6, 6))
+            ax = fig.add_axes([0, 0, 1, 1])
+            ext = (x0, x0 + z.shape[1] * res, y0 - z.shape[0] * res, y0)
+            ax.imshow(LightSource(315, 45).hillshade(np.nan_to_num(z, nan=np.nanmean(z)), dx=res, dy=res),
+                      cmap="gray", extent=ext)
+            ax.imshow(e, cmap="YlOrRd", vmin=0, vmax=30, alpha=0.55, extent=ext)
+            ax.axis("off")
+            display(fig)
+        except Exception:
+            pass
+    return tablo
+
+
+def _egri_araligi(rolyef, hedef=28):
+    for a in (1, 2, 5, 10, 20, 25, 50, 100, 200):
+        if rolyef / a <= hedef:
+            return a
+    return 500
+
+
+def _topo_ciz(ax, alan, yer, dist, olcek, renk=None):
+    z, x0, y0, res = _dem_kare(alan, yer, dist)
+    zd = np.nan_to_num(z, nan=float(np.nanmean(z)))
+    H, W = z.shape
+    ext = (x0, x0 + W * res, y0 - H * res, y0)
+    alt, ust = np.nanpercentile(z, 1), np.nanpercentile(z, 99)
+    rolyef = max(ust - alt, 1)
+    r = renk or "#4f6f45"
+    cmap = LinearSegmentedColormap.from_list(
+        "topo", [_karis(r, "#f4f0e4", 0.92), _karis(r, "#f4f0e4", 0.65), _karis(r, "#f4f0e4", 0.35), r])
+    rgb = cmap(Normalize(alt, ust, clip=True)(zd))[:, :, :3]
+    ve = float(np.clip(250 / rolyef, 1, 6))          # düz arazide rölyefi abart
+    golge = LightSource(315, 40).hillshade(zd, vert_exag=ve, dx=res, dy=res)
+    karisim = np.clip(rgb * (0.6 + 0.4 * golge[:, :, None]), 0, 1)
+    im = ax.imshow(karisim, extent=ext, origin="upper", interpolation="bilinear", zorder=0)
+    im.set_gid("rolyef")
+    aralik = _egri_araligi(np.nanmax(z) - np.nanmin(z))
+    seviyeler = np.arange(np.floor(np.nanmin(z) / aralik) * aralik, np.nanmax(z) + aralik, aralik)
+    X = x0 + (np.arange(W) + 0.5) * res
+    Y = y0 - (np.arange(H) + 0.5) * res
+    koyu = _karis(r, "#000", 0.45)
+    ince = [v for v in seviyeler if round(v / aralik) % 5]
+    ana = [v for v in seviyeler if not round(v / aralik) % 5]
+    if ince:
+        cs = ax.contour(X, Y, zd, levels=ince, colors=koyu, linewidths=0.22 * olcek, alpha=0.8, zorder=0.5)
+        cs.set_gid("egri")
+    if ana:
+        cs2 = ax.contour(X, Y, zd, levels=ana, colors=koyu, linewidths=0.5 * olcek, zorder=0.6)
+        cs2.set_gid("egri_ana")
+    print(f"Eğri aralığı: {aralik} m (ana eğri {aralik*5} m) | rölyef abartması ×{ve:.1f}")
