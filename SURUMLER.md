@@ -1,5 +1,9 @@
 # Sürümler
 
+## 0.16
+- Poster çizimi panel yapısına ayrıldı; `seri()`: birden çok yerin aynı ölçekte yan yana dokuları
+- `poster(..., vurgu=["aday"])`: geoteknik inceleme adayları posterde; isteğe bağlı ölçek çubuğu ve kuzey oku
+
 ## 0.15
 - `kutle()`: 3D bina kütlesi posteri (izometrik prizmalar, ışıklı cepheler, zemin yolları, adla vurgulama); yükseklik OSM height > kat sayısı > taban alanından tahmin; kaynak oranı raporlanır
 - Bina katmanı artık `building:levels` ve `height` etiketlerini de saklar

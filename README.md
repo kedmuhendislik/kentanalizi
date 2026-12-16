@@ -50,6 +50,7 @@ ka.harita(ALAN, YER, R)
 | `durum()` | Sürüm ve önbellekteki katmanlar |
 | `poster(alan, yer, dist, tema, format)` | Estetik harita |
 | `katmanli(alan, yer, dist, katmanlar)` | Patlatılmış izometrik katman posteri |
+| `seri({ad: yer, ...}, dist, tema)` | Birden çok yerin aynı ölçekte yan yana dokuları |
 | `kutle(alan, yer, dist, format, vurgu)` | 3D bina kütlesi posteri (400–1000 m yarıçap önerilir) |
 | `topografya(alan, yer, dist)` | Yükseklik, eğim istatistikleri ve eğim sınıfları |
 | `adaylar(alan, yer, dist, esik, su_m, yapi_m)` | Geoteknik inceleme adayı bölgeler (eğimli + su yapısına ve yapılaşmaya yakın) |

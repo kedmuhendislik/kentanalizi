@@ -78,6 +78,12 @@ with rasterio.open(f"{ka.KURESEL}/tur_ppp_2019_constrained.tif", "w", driver="GT
                    dtype="float32", crs="EPSG:4326", transform=from_origin(40.97, 38.05, 1 / 1200, 1 / 1200), nodata=-99999) as d:
     d.write((np.random.rand(800, 800) * 20).astype("float32"), 1)
 
+# ikinci alan (seri testi için): aynı veriyi kopyala
+import glob
+os.makedirs(f"{ka.VERI}/test2", exist_ok=True)
+for f in glob.glob(f"{ka.VERI}/{A}/*"):
+    shutil.copy(f, f"{ka.VERI}/test2/" + os.path.basename(f).replace(f"{A}_", "test2_", 1))
+
 # ---- testler
 ADIMLAR = [
     ("durum", lambda: ka.durum()),
@@ -98,6 +104,9 @@ for tema in ("pafta", "monokrom", "gece", "nolli", "topo", "eskiz"):
 ADIMLAR += [
     ("poster_A3_bosluk", lambda: ka.poster(A, Y, R, "monokrom", "A3", renk="#1d4e89", kenar=0.05, ust_bosluk=0.25, onizleme=False)),
     ("katmanli", lambda: ka.katmanli(A, Y, R, ("su", "yesil", "yol", "aday"), onizleme=False)),
+    ("poster_aday_olcek", lambda: ka.poster(A, Y, R, "pafta", "ig", vurgu=["aday", "saglik"], olcek_cubugu=True,
+                                            kuzey=True, onizleme=False)),
+    ("seri", lambda: ka.seri({A: Y, "test2": Y}, dist=R, tema="pafta", format="kare", onizleme=False)),
 ]
 ADIMLAR.append(("kutle", lambda: ka.kutle(A, Y, R, format="kare", vurgu=["x"], onizleme=False)))
 ADIMLAR.append(("rapor", lambda: ka.rapor(A, Y, R, esik=8, su_m=400)))

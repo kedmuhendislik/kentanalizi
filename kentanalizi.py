@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.15"
+SURUM = "0.16"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -494,32 +494,28 @@ def _ciz(ax, gdf, tur, stil, olcek, gid, z):
     ax.collections[-1].set_gid(gid)
 
 
-def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vurgu_renk="#d7263d",
-           bina=None, izgara=None, izgara_m=1000, kenar=0.0, ust_bosluk=0.0, onizleme=True):
-    """Yazısız, katmanlı estetik harita üretir; SVG + PDF + PNG olarak kaydeder.
+def _veri_katman(alan, yer, dist, kat):
+    """getir() + 'aday' sözde katmanı (son adaylar() sonucu)."""
+    if kat == "aday":
+        f = f"{_ck(alan, 'qgis')}/{alan}_{dist}_adaylar.geojson"
+        return gpd.read_file(f) if os.path.exists(f) else _bos()
+    return getir(alan, yer, dist, kat)
 
-    tema       : pafta | monokrom | gece | nolli | topo | eskiz
-    format     : ig (3:4) | kare | dikey (9:16) | A4 | A3 | A2
-    renk       : monokrom/gece/topo ana rengi (ör. "#1d4e89")
-    vurgu      : öne çıkarılacak katmanlar, ör. ["saglik", "okul"]
-    bina       : bina katmanını çiz (nolli/gece için varsayılan açık; büyük alanda yavaş)
-    izgara     : km ızgarası (gece için varsayılan açık)
-    kenar      : her kenarda boşluk (format kısa kenarının oranı, ör. 0.06)
-    ust_bosluk : üstte tipografi için boş alan oranı (ör. 0.25)
-    """
+
+def _guzel_uzunluk(m):
+    for v in (50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000):
+        if v >= m:
+            return v
+    return 20000
+
+
+def _panel(ax, alan, yer, dist, tema, renk, vurgu, vurgu_renk, bina, izgara, izgara_m, oran, olcek,
+           olcek_cubugu=False, kuzey=False):
+    """Tek harita panelini verilen eksene çizer → (zemin, atıf metni, atıf rengi)."""
     zemin, cizim, atif_renk, izg_vars, bina_vars = _tema(tema, renk)
     bina = bina_vars if bina is None else bina
     izgara = izg_vars if izgara is None else izgara
     vurgu = vurgu or []
-
-    w, h, birim = FORMATLAR[format]
-    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
-    olcek = min(win, hin) / 3.6
-
-    # eksen kutusu (inç) → harita oranı
-    k = kenar * min(win, hin)
-    ax_w, ax_h = win - 2 * k, hin - 2 * k - ust_bosluk * hin
-    oran = ax_w / ax_h
 
     merkez = konum(yer)
     m = gpd.GeoSeries(gpd.points_from_xy([merkez[1]], [merkez[0]]), crs=4326)
@@ -529,17 +525,14 @@ def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vu
     W = H * oran
     cerceve = box(cx - W / 2, cy - H / 2, cx + W / 2, cy + H / 2)
 
-    # gereken katmanlar
     gerek = {kay.split(":")[0] for kay, _, _ in cizim} | set(vurgu)
     if not bina:
         gerek.discard("bina")
     veri = {}
     for kat in gerek:
-        g = getir(alan, yer, dist, kat)
+        g = _veri_katman(alan, yer, dist, kat)
         veri[kat] = g.to_crs(utm).clip(cerceve) if len(g) else g
 
-    fig = Figure(figsize=(win, hin), facecolor=zemin)
-    ax = fig.add_axes([k / win, k / hin, ax_w / win, ax_h / hin])
     ax.set_facecolor(zemin)
     ax.set_xlim(cx - W / 2, cx + W / 2)
     ax.set_ylim(cy - H / 2, cy + H / 2)
@@ -570,33 +563,127 @@ def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vu
             _ciz(ax, noktalar, "nokta", dict(color=vurgu_renk, ms=3.0), olcek, f"vurgu_{kat}_nokta", z + 1)
         z += 2
 
+    x0, x1, y0, y1 = cx - W / 2, cx + W / 2, cy - H / 2, cy + H / 2
     if izgara:
-        x0, x1, y0, y1 = cx - W / 2, cx + W / 2, cy - H / 2, cy + H / 2
         xs = [x for x in range(int(x0 // izgara_m + 1) * izgara_m, int(x1), izgara_m)]
         ys = [y for y in range(int(y0 // izgara_m + 1) * izgara_m, int(y1), izgara_m)]
         segs = [[(x, y0), (x, y1)] for x in xs] + [[(x0, y), (x1, y)] for y in ys]
         lc = LineCollection(segs, colors=atif_renk, linewidths=0.25 * olcek, alpha=0.55, zorder=z)
         lc.set_gid("izgara")
         ax.add_collection(lc)
+        z += 1
 
+    if olcek_cubugu:
+        L = _guzel_uzunluk(W / 5)
+        bx, by = x0 + W * 0.05, y0 + H * 0.05
+        segs = [[(bx, by), (bx + L, by)], [(bx, by - H * 0.006), (bx, by + H * 0.006)],
+                [(bx + L, by - H * 0.006), (bx + L, by + H * 0.006)]]
+        lc = LineCollection(segs, colors=atif_renk, linewidths=0.6 * olcek, zorder=z + 1)
+        lc.set_gid("olcek_cubugu")
+        ax.add_collection(lc)
+        tx = ax.text(bx + L / 2, by + H * 0.012, f"{L/1000:g} km" if L >= 1000 else f"{L} m", ha="center",
+                     va="bottom", fontsize=4 * olcek, color=atif_renk, zorder=z + 1)
+        tx.set_gid("olcek_cubugu_yazi")
+    if kuzey:
+        from matplotlib.patches import Polygon as _P
+        kx, ky, ku = x1 - W * 0.06, y0 + H * 0.05, H * 0.035
+        ok = _P([(kx, ky + ku), (kx - ku * 0.35, ky), (kx, ky + ku * 0.25), (kx + ku * 0.35, ky)],
+                closed=True, facecolor=atif_renk, edgecolor="none", zorder=z + 1)
+        ok.set_gid("kuzey_oku")
+        ax.add_patch(ok)
+    return zemin, atif, atif_renk
+
+
+def _kaydet(fig, ad, zemin, onizleme, gen=360):
+    for uz in ("svg", "pdf"):
+        fig.savefig(f"{ad}.{uz}", facecolor=zemin)
+    fig.savefig(f"{ad}.png", dpi=300, facecolor=zemin)
+    if onizleme:
+        try:
+            from IPython.display import Image, display
+            display(Image(f"{ad}.png", width=gen))
+        except Exception:
+            pass
+
+
+def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vurgu_renk="#d7263d",
+           bina=None, izgara=None, izgara_m=1000, kenar=0.0, ust_bosluk=0.0, olcek_cubugu=False,
+           kuzey=False, onizleme=True):
+    """Yazısız, katmanlı estetik harita üretir; SVG + PDF + PNG olarak kaydeder.
+
+    tema         : pafta | monokrom | gece | nolli | topo | eskiz
+    format       : ig (3:4) | kare | dikey (9:16) | A4 | A3 | A2
+    renk         : monokrom/gece/topo/eskiz ana rengi (ör. "#1d4e89")
+    vurgu        : öne çıkarılacak katmanlar, ör. ["saglik", "okul", "aday"]
+    bina         : bina katmanını çiz (nolli/gece için varsayılan açık; büyük alanda yavaş)
+    izgara       : km ızgarası (gece için varsayılan açık)
+    kenar        : her kenarda boşluk (format kısa kenarının oranı, ör. 0.06)
+    ust_bosluk   : üstte tipografi için boş alan oranı (ör. 0.25)
+    olcek_cubugu : sol altta ölçek çubuğu (analitik paftalar için)
+    kuzey        : sağ altta kuzey oku
+    """
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+    k = kenar * min(win, hin)
+    ax_w, ax_h = win - 2 * k, hin - 2 * k - ust_bosluk * hin
+
+    zemin0 = _tema(tema, renk)[0]
+    fig = Figure(figsize=(win, hin), facecolor=zemin0)
+    ax = fig.add_axes([k / win, k / hin, ax_w / win, ax_h / hin])
+    zemin, atif, atif_renk = _panel(ax, alan, yer, dist, tema, renk, vurgu, vurgu_renk, bina, izgara,
+                                    izgara_m, ax_w / ax_h, olcek, olcek_cubugu, kuzey)
     t = fig.text(1 - (k / win) - 0.012, (k / hin) + 0.008, atif, ha="right", va="bottom",
                  fontsize=3.2 * olcek, color=atif_renk, alpha=0.85)
     t.set_gid("atif")
 
     ek = f"_{renk.lstrip('#')}" if renk else ""
     ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_{tema}_{format}{ek}"
-    for uz in ("svg", "pdf"):
-        fig.savefig(f"{ad}.{uz}", facecolor=zemin)
-    fig.savefig(f"{ad}.png", dpi=300, facecolor=zemin)
+    _kaydet(fig, ad, zemin, onizleme)
     print("Poster:", ad + ".svg | .pdf | .png")
-    if onizleme:
-        try:
-            from IPython.display import Image, display
-            display(Image(f"{ad}.png", width=360))
-        except Exception:
-            pass
     return ad
 
+
+def seri(yerler, dist=1000, tema="nolli", format="ig", renk=None, sutun=None, bosluk=0.03, kenar=0.05,
+         bina=None, ad="seri", onizleme=True):
+    """Birden çok yerin aynı ölçekte yan yana harita dokusu (kent dokusu serisi).
+
+    yerler : {"batman": (37.88, 41.13), "hasankeyf": "Hasankeyf, Batman", ...}
+             her anahtar alan adı olarak kullanılır (veri o klasöre iner)
+    dist   : tüm paneller için aynı yarıçap → dokular doğrudan karşılaştırılabilir
+    sutun  : sütun sayısı (varsayılan: kareye yakın ızgara)
+    Çıktı: cikti/seri/<ad>_<tema>_<format>.svg|pdf|png
+    """
+    n = len(yerler)
+    sutun = sutun or math.ceil(math.sqrt(n))
+    satir = math.ceil(n / sutun)
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6 / max(sutun, satir) * 1.6
+    k = kenar * min(win, hin)
+    b = bosluk * min(win, hin)
+    pw = (win - 2 * k - (sutun - 1) * b) / sutun
+    ph = (hin - 2 * k - (satir - 1) * b) / satir
+    zemin0 = _tema(tema, renk)[0]
+    fig = Figure(figsize=(win, hin), facecolor=zemin0)
+    atif, atif_renk = ATIF, "#777777"
+    for i, (alan, yer) in enumerate(yerler.items()):
+        r, c = divmod(i, sutun)
+        x = k + c * (pw + b)
+        y = hin - k - (r + 1) * ph - r * b
+        ax = fig.add_axes([x / win, y / hin, pw / win, ph / hin])
+        ax.set_gid(f"panel_{alan}")
+        _, atif, atif_renk = _panel(ax, alan, yer, dist, tema, renk, None, "#d7263d", bina, None, 1000,
+                                    pw / ph, olcek)
+    t = fig.text(1 - (k / win), (k / hin) * 0.35, atif, ha="right", va="bottom",
+                 fontsize=3.2 * min(win, hin) / 3.6, color=atif_renk, alpha=0.85)
+    t.set_gid("atif")
+    d = f"{CIKTI}/seri"
+    os.makedirs(d, exist_ok=True)
+    yol = f"{d}/{ad}_{tema}_{format}"
+    _kaydet(fig, yol, zemin0, onizleme)
+    print("Seri:", yol + ".svg | .pdf | .png | sıra:", ", ".join(yerler))
+    return yol
 
 
 # ================================================================ TOPOGRAFYA
