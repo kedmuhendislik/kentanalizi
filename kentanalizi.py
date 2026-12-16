@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.5.1"
+SURUM = "0.6"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -259,3 +259,209 @@ def disa_aktar(alan, yer, dist, katmanlar=None):
             gdf.to_file(yol, layer=k, driver="GPKG")
     print("QGIS dosyası:", yol)
     print("Atıf:", ATIF)
+
+
+# ================================================================ POSTER
+# Kodla üretilen, yazısız, katmanlı (SVG grupları) estetik haritalar.
+# Metin kullanıcı tarafından Corel'de eklenir; yalnızca atıf otomatik gelir.
+from matplotlib.figure import Figure
+from matplotlib.colors import to_rgb, to_hex
+from matplotlib.collections import LineCollection
+import matplotlib as _mpl
+
+_mpl.rcParams["svg.fonttype"] = "none"   # SVG'de yazı yazı olarak kalsın
+_mpl.rcParams["pdf.fonttype"] = 42
+_mpl.rcParams["hatch.linewidth"] = 0.35
+
+FORMATLAR = {               # genişlik, yükseklik, birim
+    "ig":    (1080, 1440, "px"),   # Instagram 3:4
+    "kare":  (1080, 1080, "px"),
+    "dikey": (1080, 1920, "px"),   # Reels / hikâye 9:16
+    "A4":    (210, 297, "mm"),
+    "A3":    (297, 420, "mm"),
+    "A2":    (420, 594, "mm"),
+}
+
+
+def _karis(a, b, t):
+    a, b = to_rgb(a), to_rgb(b)
+    return to_hex([a[i] * (1 - t) + b[i] * t for i in range(3)])
+
+
+def _tema(ad, renk):
+    """Tema → (zemin, çizim sırası, atıf rengi, varsayılan ızgara, bina gerekir mi)."""
+    if ad == "pafta":      # analitik pafta: sessiz gri, tarama desenleri, keskin hiyerarşi
+        z = "#efeee9"
+        c = [("tarim", "alan", dict(fc="#e6e4de", ec="#cbc8c0", hatch="////")),
+             ("yesil", "alan", dict(fc="#e2e1da", ec="#aeaba3", hatch="...")),
+             ("sanayi", "alan", dict(fc="#dbd9d2", ec="#b1aea6", hatch="xxx")),
+             ("kapali", "alan", dict(fc="#dbd9d2", ec="#b1aea6", hatch="xxx")),
+             ("su", "alan", dict(fc="#c6d1d4")), ("su", "cizgi", dict(color="#9fb0b5", lw=0.9)),
+             ("bina", "alan", dict(fc="#c2bfb7")),
+             ("yol:yaya", "cizgi", dict(color="#cfccc5", lw=0.12)),
+             ("yol:servis", "cizgi", dict(color="#bcb8b0", lw=0.18)),
+             ("yol:diger", "cizgi", dict(color="#bcb8b0", lw=0.18)),
+             ("yol:sokak", "cizgi", dict(color="#8b8780", lw=0.3)),
+             ("yol:cadde", "cizgi", dict(color="#3a3732", lw=0.65)),
+             ("yol:arter", "cizgi", dict(color="#121110", lw=1.2)),
+             ("demiryolu", "cizgi", dict(color="#121110", lw=0.5, ls=(0, (3, 2))))]
+        return z, c, "#77746d", False, False
+    if ad == "monokrom":   # tek renk zemin, ağ beyazla öne çıkar
+        r = renk or "#e0592a"
+        k = _karis(r, "#000", 0.26)
+        c = [("tarim", "alan", dict(fc=_karis(r, "#000", 0.05))),
+             ("yesil", "alan", dict(fc=_karis(r, "#000", 0.11))),
+             ("sanayi", "alan", dict(fc=_karis(r, "#000", 0.08))),
+             ("kapali", "alan", dict(fc=_karis(r, "#000", 0.08))),
+             ("su", "alan", dict(fc=k)), ("su", "cizgi", dict(color=k, lw=0.8)),
+             ("bina", "alan", dict(fc=_karis(r, "#000", 0.16))),
+             ("yol:yaya", "cizgi", dict(color=k, lw=0.12)),
+             ("yol:servis", "cizgi", dict(color=k, lw=0.16)),
+             ("yol:diger", "cizgi", dict(color=k, lw=0.16)),
+             ("yol:sokak", "cizgi", dict(color=k, lw=0.28)),
+             ("yol:cadde", "cizgi", dict(color="#ffffff", lw=0.55)),
+             ("yol:arter", "cizgi", dict(color="#ffffff", lw=1.15)),
+             ("demiryolu", "cizgi", dict(color=k, lw=0.45, ls=(0, (3, 2))))]
+        return r, c, "#ffffff", False, False
+    if ad == "gece":       # koyu zemin, tek parlak renk, ızgara
+        r = renk or "#ff5a2e"
+        z = "#2a211f"
+        c = [("su", "alan", dict(fc=_karis(z, r, 0.18))), ("su", "cizgi", dict(color=_karis(z, r, 0.45), lw=0.7)),
+             ("bina", "alan", dict(fc=r)),
+             ("yol:yaya", "cizgi", dict(color=_karis(z, r, 0.35), lw=0.1)),
+             ("yol:servis", "cizgi", dict(color=_karis(z, r, 0.55), lw=0.15)),
+             ("yol:diger", "cizgi", dict(color=_karis(z, r, 0.55), lw=0.15)),
+             ("yol:sokak", "cizgi", dict(color=r, lw=0.25)),
+             ("yol:cadde", "cizgi", dict(color=r, lw=0.5)),
+             ("yol:arter", "cizgi", dict(color=r, lw=0.95)),
+             ("demiryolu", "cizgi", dict(color=r, lw=0.4, ls=(0, (3, 2))))]
+        return z, c, r, True, True
+    if ad == "nolli":      # figür-zemin: binalar siyah, boşluk beyaz
+        z = "#f3f1ec"
+        c = [("su", "alan", dict(fc="#a9b6b9")), ("su", "cizgi", dict(color="#a9b6b9", lw=0.8)),
+             ("bina", "alan", dict(fc="#121212"))]
+        return z, c, "#6f6c66", False, True
+    raise ValueError(f"Tema yok: {ad}. Seçenekler: pafta, monokrom, gece, nolli")
+
+
+def _ciz(ax, gdf, tur, stil, olcek, gid, z):
+    if gdf is None or not len(gdf):
+        return
+    if tur == "alan":
+        g = gdf[gdf.geom_type.isin(["Polygon", "MultiPolygon"])]
+        if not len(g):
+            return
+        h = stil.get("hatch")
+        g.plot(ax=ax, facecolor=stil.get("fc", "none"), edgecolor=stil.get("ec", "none") if h else "none",
+               hatch=h, linewidth=0, zorder=z)
+    elif tur == "cizgi":
+        g = gdf[gdf.geom_type.isin(["LineString", "MultiLineString"])]
+        if not len(g):
+            return
+        g.plot(ax=ax, color=stil["color"], linewidth=stil["lw"] * olcek, linestyle=stil.get("ls", "-"),
+               capstyle="round", joinstyle="round", zorder=z)
+    else:  # nokta
+        g = gdf.copy()
+        g["geometry"] = g.geometry.representative_point()
+        g.plot(ax=ax, color=stil["color"], markersize=(stil["ms"] * olcek) ** 2, linewidth=0, zorder=z)
+    ax.collections[-1].set_gid(gid)
+
+
+def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vurgu_renk="#d7263d",
+           bina=None, izgara=None, izgara_m=1000, kenar=0.0, ust_bosluk=0.0, onizleme=True):
+    """Yazısız, katmanlı estetik harita üretir; SVG + PDF + PNG olarak kaydeder.
+
+    tema       : pafta | monokrom | gece | nolli
+    format     : ig (3:4) | kare | dikey (9:16) | A4 | A3 | A2
+    renk       : monokrom/gece ana rengi (ör. "#1d4e89")
+    vurgu      : öne çıkarılacak katmanlar, ör. ["saglik", "okul"]
+    bina       : bina katmanını çiz (nolli/gece için varsayılan açık; büyük alanda yavaş)
+    izgara     : km ızgarası (gece için varsayılan açık)
+    kenar      : her kenarda boşluk (format kısa kenarının oranı, ör. 0.06)
+    ust_bosluk : üstte tipografi için boş alan oranı (ör. 0.25)
+    """
+    zemin, cizim, atif_renk, izg_vars, bina_vars = _tema(tema, renk)
+    bina = bina_vars if bina is None else bina
+    izgara = izg_vars if izgara is None else izgara
+    vurgu = vurgu or []
+
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+
+    # eksen kutusu (inç) → harita oranı
+    k = kenar * min(win, hin)
+    ax_w, ax_h = win - 2 * k, hin - 2 * k - ust_bosluk * hin
+    oran = ax_w / ax_h
+
+    merkez = konum(yer)
+    m = gpd.GeoSeries(gpd.points_from_xy([merkez[1]], [merkez[0]]), crs=4326)
+    utm = m.estimate_utm_crs()
+    cx, cy = m.to_crs(utm).iloc[0].coords[0]
+    H = 2 * dist if oran <= 1 else 2 * dist / oran
+    W = H * oran
+    cerceve = box(cx - W / 2, cy - H / 2, cx + W / 2, cy + H / 2)
+
+    # gereken katmanlar
+    gerek = {kay.split(":")[0] for kay, _, _ in cizim} | set(vurgu)
+    if not bina:
+        gerek.discard("bina")
+    veri = {}
+    for kat in gerek:
+        g = getir(alan, yer, dist, kat)
+        veri[kat] = g.to_crs(utm).clip(cerceve) if len(g) else g
+
+    fig = Figure(figsize=(win, hin), facecolor=zemin)
+    ax = fig.add_axes([k / win, k / hin, ax_w / win, ax_h / hin])
+    ax.set_facecolor(zemin)
+    ax.set_xlim(cx - W / 2, cx + W / 2)
+    ax.set_ylim(cy - H / 2, cy + H / 2)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+    z = 1
+    for kay, tur, stil in cizim:
+        kat = kay.split(":")[0]
+        if kat not in veri:
+            continue
+        g = veri[kat]
+        if ":" in kay and len(g):
+            g = g[g["sinif"] == kay.split(":")[1]]
+        _ciz(ax, g, tur, stil, olcek, kay.replace(":", "_"), z)
+        z += 1
+
+    for kat in vurgu:
+        g = veri.get(kat)
+        _ciz(ax, g, "alan", dict(fc=vurgu_renk), olcek, f"vurgu_{kat}_alan", z)
+        if g is not None and len(g):
+            noktalar = g[g.geom_type.isin(["Point", "MultiPoint"])]
+            _ciz(ax, noktalar, "nokta", dict(color=vurgu_renk, ms=2.2), olcek, f"vurgu_{kat}_nokta", z + 1)
+        z += 2
+
+    if izgara:
+        x0, x1, y0, y1 = cx - W / 2, cx + W / 2, cy - H / 2, cy + H / 2
+        xs = [x for x in range(int(x0 // izgara_m + 1) * izgara_m, int(x1), izgara_m)]
+        ys = [y for y in range(int(y0 // izgara_m + 1) * izgara_m, int(y1), izgara_m)]
+        segs = [[(x, y0), (x, y1)] for x in xs] + [[(x0, y), (x1, y)] for y in ys]
+        lc = LineCollection(segs, colors=atif_renk, linewidths=0.25 * olcek, alpha=0.55, zorder=z)
+        lc.set_gid("izgara")
+        ax.add_collection(lc)
+
+    t = fig.text(1 - (k / win) - 0.012, (k / hin) + 0.008, ATIF, ha="right", va="bottom",
+                 fontsize=3.2 * olcek, color=atif_renk, alpha=0.85)
+    t.set_gid("atif")
+
+    klasor = f"{CIKTI}/poster"
+    os.makedirs(klasor, exist_ok=True)
+    ad = f"{klasor}/{alan}_{dist}_{tema}_{format}"
+    for uz in ("svg", "pdf"):
+        fig.savefig(f"{ad}.{uz}", facecolor=zemin)
+    fig.savefig(f"{ad}.png", dpi=300, facecolor=zemin)
+    print("Poster:", ad + ".svg | .pdf | .png")
+    if onizleme:
+        try:
+            from IPython.display import Image, display
+            display(Image(f"{ad}.png", width=360))
+        except Exception:
+            pass
+    return ad

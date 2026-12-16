@@ -1,5 +1,12 @@
 # Sürümler
 
+## 0.6 — 16.12.2026
+- `poster()` motoru: pafta, monokrom, gece, nolli temaları
+- Formatlar: ig (3:4), kare, dikey (9:16), A4, A3, A2 — 300 dpi
+- SVG'de katmanlar ayrı gruplar (Corel'de düzenlenebilir), yazılar yazı olarak kalır
+- Vurgu katmanları, km ızgarası, kenar ve üst tipografi boşluğu
+- OSM atfı otomatik
+
 ## 0.5.1
 - Drive'daki eski modül dosyası otomatik silinir
 

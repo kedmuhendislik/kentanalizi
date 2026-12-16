@@ -9,6 +9,7 @@ Koordinat ya da yer adı verilir; araç OpenStreetMap'ten kent katmanlarını in
 - **Sayı:** katman başına adet, alan (ha), uzunluk (km), yoğunluk; otomatik veri güvenilirliği uyarıları
 - **Harita:** katmanlı, etkileşimli harita (açık gri / uydu altlık)
 - **Dosya:** QGIS için tek GeoPackage
+- **Poster:** yazısız, katmanlı estetik harita (SVG + PDF + PNG); Corel'de katman katman düzenlenir
 
 ## Katmanlar
 
@@ -43,6 +44,21 @@ ka.harita(ALAN, YER, R)
 | `disa_aktar(alan, yer, dist)` | QGIS GeoPackage |
 | `yenile(alan, dist, katmanlar)` | Önbelleği silip güncel veriyi indirir |
 | `durum()` | Sürüm ve önbellekteki katmanlar |
+| `poster(alan, yer, dist, tema, format)` | Estetik harita |
+
+### Poster
+
+```python
+ka.poster(ALAN, YER, R, tema="pafta", format="ig", vurgu=["saglik"])
+ka.poster(ALAN, YER, R, tema="monokrom", format="A3", renk="#1d4e89", kenar=0.05, ust_bosluk=0.25)
+ka.poster(ALAN, YER, 1500, tema="nolli", format="kare")
+```
+
+- **tema:** `pafta` (analitik, tarama desenli) · `monokrom` (tek renk zemin, beyaz ana ağ) · `gece` (koyu zemin, parlak tek renk, km ızgarası) · `nolli` (figür-zemin, binalar siyah)
+- **format:** `ig` 3:4 · `kare` · `dikey` 9:16 · `A4` · `A3` · `A2` (300 dpi)
+- **renk**, **vurgu**, **vurgu_renk**, **bina**, **izgara**, **kenar**, **ust_bosluk** ile ayarlanır
+- Çıktı: Drive'da `kentanalizi/cikti/poster/`. SVG'de her katman ayrı grup (`yol_arter`, `su`, `vurgu_saglik_nokta`, `atif` …)
+- `nolli` ve `gece` bina katmanı kullanır; geniş alanda indirme uzun sürer — 1000–1500 m ile başlayın
 
 `yer`: `(enlem, boylam)` ya da `"Hasankeyf, Batman"` gibi yer adı. `dist`: merkezden metre; çalışma alanı kenarı `2×dist` olan karedir.
 
