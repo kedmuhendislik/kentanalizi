@@ -46,6 +46,8 @@ ka.harita(ALAN, YER, R)
 | `durum()` | Sürüm ve önbellekteki katmanlar |
 | `poster(alan, yer, dist, tema, format)` | Estetik harita |
 | `topografya(alan, yer, dist)` | Yükseklik, eğim istatistikleri ve eğim sınıfları |
+| `adaylar(alan, yer, dist, esik, su_m, yapi_m)` | Geoteknik inceleme adayı bölgeler (eğimli + su yapısına ve yapılaşmaya yakın) |
+| `dik_alanlar(alan, yer, dist, esik)` | Eşikten dik DEM hücreleri |
 | `dem(alan, yer, dist)` | Copernicus 30 m yükseklik modeli (UTM, önbellekli) |
 
 ### Poster

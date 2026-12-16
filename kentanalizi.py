@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.7.2"
+SURUM = "0.8"
 
 ox.settings.log_console = False
 ox.settings.requests_timeout = 60
@@ -293,10 +293,11 @@ def ozet(alan, yer, dist, katmanlar=None):
 
 
 # ---------------------------------------------------------------- çıktılar
-def harita(alan, yer, dist, katmanlar=None, egim_esik=None):
+def harita(alan, yer, dist, katmanlar=None, egim_esik=None, aday=False):
     """Katmanlı etkileşimli harita (altlık: açık gri / uydu).
 
     egim_esik: ör. 15 → eğimi 15°'den büyük DEM hücrelerini kırmızı noktalarla gösterir.
+    aday     : True → geoteknik inceleme adayı bölgeleri (bkz. adaylar()) turuncu gösterir.
     """
     katmanlar = katmanlar or VARSAYILAN
     m = folium.Map(location=konum(yer), zoom_start=14, tiles=None)
@@ -317,6 +318,11 @@ def harita(alan, yer, dist, katmanlar=None, egim_esik=None):
         d = dik_alanlar(alan, yer, dist, egim_esik)
         if len(d):
             d.explore(m=m, color="#e00000", marker_kwds={"radius": 3}, name=f"eğim > {egim_esik}° ({len(d)})")
+    if aday:
+        a = adaylar(alan, yer, dist)
+        if len(a):
+            a.explore(m=m, color="#ff7a00", style_kwds={"fillOpacity": 0.45, "weight": 2},
+                      name=f"inceleme adayı ({len(a)})")
     folium.LayerControl().add_to(m)
     return m
 
@@ -698,6 +704,75 @@ def dik_alanlar(alan, yer, dist, esik=15):
     e = egim(z, res)
     r, c = np.where(e > esik)
     _, _, crs = dem(alan, yer, dist)
-    g = gpd.GeoDataFrame({"egim_derece": np.round(e[r, c], 1), "kot_m": np.round(z[r, c], 1)},
+    g = gpd.GeoDataFrame({"egim_derece": np.round(e[r, c].astype(float), 1),
+                          "kot_m": np.round(z[r, c].astype(float), 1)},
                          geometry=gpd.points_from_xy(x0 + (c + 0.5) * res, y0 - (r + 0.5) * res), crs=crs)
     return g.to_crs(4326)
+
+
+def _birlesim(g):
+    return g.union_all() if hasattr(g, "union_all") else g.unary_union
+
+
+def adaylar(alan, yer, dist, esik=15, su_m=100, yapi_m=100, en_az_hucre=2):
+    """Geoteknik inceleme adayı bölgeler: eğim > esik VE su yapısına ≤ su_m VE yapılaşmaya ≤ yapi_m.
+
+    Yapılaşma: önbellekte bina katmanı varsa binalar, yoksa sokak/cadde ağı (vekil) kullanılır.
+    Sonuç bir ön tespittir; nedeni (doğal yamaç, kazı şevi, dolgu) sahada belirlenir.
+    """
+    d = dik_alanlar(alan, yer, dist, esik)
+    bos = gpd.GeoDataFrame(geometry=[], crs=4326)
+    if not len(d):
+        print(f"Eğimi {esik}°'yi aşan hücre yok.")
+        return bos
+    utm = d.estimate_utm_crs()
+    dp = d.to_crs(utm)
+
+    su = getir(alan, yer, dist, "su")
+    if not len(su):
+        print("Su katmanı boş; aday analizi yapılamadı.")
+        return bos
+    dp["su_m"] = dp.distance(_birlesim(su.to_crs(utm))).round(0)
+
+    if os.path.exists(_vy(alan, dist, "bina")):
+        yapi, kaynak = getir(alan, yer, dist, "bina"), "bina"
+    else:
+        y = getir(alan, yer, dist, "yol")
+        yapi, kaynak = (y[y["sinif"].isin(["sokak", "cadde"])] if len(y) else y), "sokak/cadde (vekil)"
+    if not len(yapi):
+        print("Yapılaşma verisi yok; aday analizi yapılamadı.")
+        return bos
+    dp["yapi_m"] = dp.distance(_birlesim(yapi.to_crs(utm))).round(0)
+
+    dp = dp[(dp["su_m"] <= su_m) & (dp["yapi_m"] <= yapi_m)]
+    if not len(dp):
+        print(f"Aday yok: eğim > {esik}° olan hücrelerin hiçbiri su yapısına ≤{su_m} m ve yapılaşmaya ≤{yapi_m} m değil.")
+        return bos
+
+    bolge = gpd.GeoDataFrame(geometry=[_birlesim(dp.buffer(22.5, cap_style=3))], crs=utm).explode(index_parts=False)
+    bolge = bolge.reset_index(drop=True)
+    bolge["bolge_no"] = range(1, len(bolge) + 1)
+    j = gpd.sjoin(dp, bolge, predicate="within")
+    st = j.groupby("bolge_no").agg(hucre=("egim_derece", "size"), ort_egim=("egim_derece", "mean"),
+                                   max_egim=("egim_derece", "max"), ort_kot=("kot_m", "mean"),
+                                   su_m=("su_m", "min"), yapi_m=("yapi_m", "min")).reset_index()
+    bolge = bolge.merge(st, on="bolge_no")
+    bolge = bolge[bolge["hucre"] >= en_az_hucre]          # tek hücrelik gürültüyü at
+    if not len(bolge):
+        print(f"Aday yok: koşulları sağlayan en az {en_az_hucre} hücrelik bölge bulunamadı.")
+        return bos
+    bolge["alan_ha"] = (bolge["hucre"] * 900 / 1e4).round(2)
+    for c in ("ort_egim", "max_egim", "ort_kot"):
+        bolge[c] = bolge[c].astype(float).round(1)
+    bolge = bolge.sort_values("alan_ha", ascending=False).reset_index(drop=True)
+    bolge["bolge_no"] = range(1, len(bolge) + 1)
+    bolge = bolge.to_crs(4326)
+
+    print(f"{len(bolge)} inceleme adayı bölge | eğim > {esik}°, su yapısına ≤{su_m} m, "
+          f"yapılaşmaya ≤{yapi_m} m (yapılaşma: {kaynak})")
+    print("⚠ Ön tespittir: nedeni (doğal yamaç, kazı şevi, dolgu) ve stabilitesi sahada belirlenir.")
+    print("⚠", DEM_NOT)
+    sutun = ["bolge_no", "alan_ha", "hucre", "ort_egim", "max_egim", "ort_kot", "su_m", "yapi_m"]
+    bolge[sutun].to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_adaylar.csv", index=False, encoding="utf-8-sig")
+    bolge.to_file(f"{_ck(alan, 'qgis')}/{alan}_{dist}_adaylar.geojson", driver="GeoJSON")
+    return bolge[sutun + ["geometry"]]

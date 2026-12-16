@@ -1,5 +1,10 @@
 # Sürümler
 
+## 0.8 — 16.12.2026
+- `adaylar()`: geoteknik inceleme adayı bölgeler — eğim > eşik, su yapısına ve yapılaşmaya yakın; komşu hücreler bölgelere birleştirilir (alan, ortalama/en fazla eğim, kot, su ve yapı mesafesi). CSV + GeoJSON
+- `harita(..., aday=True)`: adaylar turuncu bölgeler olarak
+- Eğim/kot açılır pencerede yuvarlanmış gösterilir
+
 ## 0.7.2
 - `harita(..., egim_esik=15)`: dik eğimli hücreler haritada; `dik_alanlar()`
 
