@@ -104,7 +104,7 @@ ka.harita(ALAN, YER, R)
 |---|---|
 | `golge(alan, yer, dist, tarih)` | Bina + arazi gölgesiyle **güneşlenme süresi** (NOAA güneş konumu, ışın yürütme); 21 Mart varsayılan, açık alanlar için BRE 209 (≥ 2 saat, alanın ≥ %50'si) sonucu |
 | `puruzluluk(alan, yer, dist, ruzgar)` | λp, λf (cephe alanı), zd, z0 (Macdonald 1998), Davenport sınıfı; havalandırma koridoru adayları |
-| `kent3d(alan, yer, dist, renk)` | **LoD1 3B kent modeli**: binalar arazi kotuna oturur; telefonda döndürülebilen HTML görüntüleyici + CityJSON 2.0 + OBJ + DXF (kalınlıklı polyline + arazi ağı). Renk: yükseklik / zemin / öncelik / taşkın / çatı güneşlenmesi |
+| `kent3d(alan, yer, dist, renk)` | **LoD1 3B kent modeli**: binalar arazi kotuna oturur; telefonda döndürülebilen HTML görüntüleyici + CityJSON 2.0 + OBJ + DXF (kalınlıklı polyline + arazi ağı). Renk: yükseklik / zemin / öncelik / taşkın / çatı güneşlenmesi. Görüntüleyicide saat kaydırıcısıyla gölge çalışması (varsayılan 21 Aralık) |
 | `gorunurluk(alan, yer, dist, gozlemciler)` | Görünürlük (viewshed): gözlemcilerden görülen alan; bir yapının nereden görüldüğü (karşılıklı) |
 | `gunes_konumu(lat, lon, zaman)` | Güneş yükseklik ve azimutu (NREL SPA ile fark < 0,01°) |
 | `denetim()` | Kurulum ve veri uç noktası denetimi (ilk çalıştırmada) |

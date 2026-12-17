@@ -5867,12 +5867,13 @@ def _obj(b, x0, y0, z0):
 
 
 def kent3d(alan, yer, dist, renk="yukseklik", kat_m=3.0, abart=1.0, bicimler=("html", "cityjson", "obj", "dxf"),
-           onizleme=True):
+           golge_tarihi=None, utc_fark=3, onizleme=True):
     """LoD1 3B kent modeli: binalar arazi kotuna oturtulup yükseklikleriyle yükseltilir.
 
     renk: 'yukseklik' (kat sınıfı) | 'zemin' (TBDY Vs30 sınıfı) | 'oncelik' (ka.sentez sonucu) | 'taskin' (HAND ≤ 2 m)
           | 'gunes' (çatının 21 Mart güneşlenmesi, beş dilim)
     abart: düşey abartma (yalnız HTML görüntüleyici) · bicimler: html, cityjson, obj, dxf
+    golge_tarihi: HTML'de saat kaydırıcısıyla gölge çalışması günü ('YYYY-AA-GG'; varsayılan 21 Aralık; False: kapalı)
     Çıktılar cikti/<alan>/3b/: etkileşimli HTML (telefonda döndürülebilir), CityJSON 2.0 (QGIS/ninja), OBJ (Blender,
     SketchUp), DXF (taban polyline + kalınlık = yükseklik; CAD'de 3B görünüm) → binalar GeoDataFrame
     """
@@ -5959,7 +5960,17 @@ def kent3d(alan, yer, dist, renk="yukseklik", kat_m=3.0, abart=1.0, bicimler=("h
                       resampling=Resampling.bilinear, src_nodata=np.nan, dst_nodata=np.nan)
             dok = _arazi_ag(hedef, (w, s, e, n), lon, lat, z0, abart)
             dok["doku"] = _data_uri(_doku_png(hedef, (w, s, e, n), alan, yer, dist))
-        html = _deck_html(veri, dok, lat, lon, aciklama)
+        gunes_ = None
+        if golge_tarihi is not False:
+            gt = pd.Timestamp(golge_tarihi) if golge_tarihi else pd.Timestamp(year=pd.Timestamp.now().year, month=12, day=21)
+            z_ = pd.date_range(gt + pd.Timedelta(hours=6 - utc_fark), gt + pd.Timedelta(hours=19 - utc_fark), freq="20min")
+            yk_, az_, _ = gunes_konumu(lat, lon, z_)
+            m_ = yk_ > 3
+            if m_.any():
+                t_ = [[round(float(a_), 2), round(float(y_), 2)] for a_, y_ in zip(az_[m_], yk_[m_])]
+                saat_ = (z_[m_] + pd.Timedelta(hours=utc_fark)).hour + (z_[m_] + pd.Timedelta(hours=utc_fark)).minute / 60
+                gunes_ = {"t": t_, "i": int(np.argmin(np.abs(np.asarray(saat_) - 10.0)))}
+        html = _deck_html(veri, dok, lat, lon, aciklama, gunes_)
         with open(f"{d}/{ad}.html", "w", encoding="utf-8") as f:
             f.write(html)
         yazilan.append(f"{ad}.html")
@@ -6001,28 +6012,50 @@ def _arazi_ag(z, sinir, lon0, lat0, z0, abart=1.0):
             "i": tri.tolist()}
 
 
-def _deck_html(veri, dok, lat, lon, aciklama):
+def _deck_html(veri, dok, lat, lon, aciklama, gunes=None):
     import json
     atif = ATIF + (" · " + DEM_ATIF if dok else "")
     arazi = ("new deck.SimpleMeshLayer({id:'arazi',data:[{p:[" + f"{lon:.7f},{lat:.7f},0" + "]}],getPosition:d=>d.p,"
              "mesh:{attributes:{POSITION:{value:new Float32Array(V.dok.p),size:3},"
              "TEXCOORD_0:{value:new Float32Array(V.dok.t),size:2}},indices:{value:new Uint32Array(V.dok.i),size:1}},"
              "texture:V.dok.doku,getColor:[255,255,255],material:false}),") if dok else ""
+    kaydirici = ("<input id='saat' type='range' min='0' max='" + str(len(gunes["t"]) - 1) + "' value='" + str(gunes["i"])
+                 + "' step='1'>") if gunes else ""
     return f"""<!DOCTYPE html>
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>kentanalizi 3B</title><script src="{DECKGL_URL}"></script>
 <style>html,body{{margin:0;height:100%;background:#f4f1ea;overflow:hidden}}
-#atif{{position:absolute;right:6px;bottom:4px;font:10px/1.3 sans-serif;color:#6b665c;z-index:2}}</style></head>
-<body><div id="atif">{atif}</div><script>
-const V={json.dumps({"binalar": veri, "dok": dok, "aciklama": aciklama}, separators=(",", ":"))};
-new deck.DeckGL({{
+#atif{{position:absolute;right:6px;bottom:4px;font:10px/1.3 sans-serif;color:#6b665c;z-index:2}}
+#saat{{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);width:min(70vw,420px);z-index:3;
+accent-color:#d9603b;height:28px}}</style></head>
+<body><div id="atif">{atif}</div>{kaydirici}<script>
+const V={json.dumps({"binalar": veri, "dok": dok, "aciklama": aciklama, "gunes": gunes}, separators=(",", ":"))};
+const LAT={lat:.6f}, R=Math.PI/180;
+function zarf(n){{n.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const c=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  const a=[],u=[];for(const p of n){{while(a.length>1&&c(a[a.length-2],a[a.length-1],p)<=0)a.pop();a.push(p);}}
+  for(let i=n.length-1;i>=0;i--){{const p=n[i];while(u.length>1&&c(u[u.length-2],u[u.length-1],p)<=0)u.pop();u.push(p);}}
+  u.pop();a.pop();return a.concat(u);}}
+function golgeler(k){{
+  if(!V.gunes)return [];
+  const [az,el]=V.gunes.t[k];const tg=Math.tan(Math.max(el,2)*R);
+  const vx=-Math.sin(az*R)/tg/(111320*Math.cos(LAT*R)), vy=-Math.cos(az*R)/tg/110540;
+  return V.binalar.map(d=>{{const h=Array.isArray(d.p[0][0])?d.p[0]:d.p;const z=h[0][2]+0.3;const n=[];
+    for(const q of h){{n.push([q[0],q[1]]);n.push([q[0]+vx*d.h,q[1]+vy*d.h]);}}
+    return {{p:zarf(n).map(q=>[q[0],q[1],z])}};}});
+}}
+const ARAZI=[{arazi}][0]||null;
+const BINA=new deck.PolygonLayer({{id:'bina',data:V.binalar,extruded:true,wireframe:false,getPolygon:d=>d.p,
+  getElevation:d=>d.h,getFillColor:d=>d.c,material:{{ambient:0.45,diffuse:0.55,shininess:8,specularColor:[40,40,40]}}}});
+function katmanlar(k){{return [ARAZI,
+    V.gunes?new deck.PolygonLayer({{id:'golge',data:golgeler(k),getPolygon:d=>d.p,filled:true,stroked:false,
+      extruded:false,getFillColor:[38,34,30,105]}}):null, BINA].filter(Boolean);}}
+const ilk=V.gunes?V.gunes.i:0;
+const dg=new deck.DeckGL({{
   initialViewState:{{longitude:{lon:.6f},latitude:{lat:.6f},zoom:15,pitch:55,bearing:-25,maxPitch:85}},
-  controller:true,
-  layers:[{arazi}
-    new deck.PolygonLayer({{id:'bina',data:V.binalar,extruded:true,wireframe:false,getPolygon:d=>d.p,
-      getElevation:d=>d.h,getFillColor:d=>d.c,material:{{ambient:0.45,diffuse:0.55,shininess:8,specularColor:[40,40,40]}}}})
-  ]
+  controller:true, layers:katmanlar(ilk)
 }});
+const s=document.getElementById('saat');
+if(s)s.addEventListener('input',e=>dg.setProps({{layers:katmanlar(+e.target.value)}}));
 </script></body></html>
 """
 

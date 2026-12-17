@@ -474,6 +474,7 @@ def _kent3d():
     assert len(msp.query("LWPOLYLINE[layer=='BINA_LOD1']")) == len(b) and len(msp.query("MESH")) == 1
     html = open(f"{d}/{A}_{R}_lod1.html", encoding="utf-8").read()
     assert "deck.DeckGL" in html and "SimpleMeshLayer" in html and "OpenStreetMap" in html
+    assert "id='saat'" in html and '"gunes":{"t":' in html, "gölge kaydırıcısı yok"
     assert (b["cati_kot"] > b["taban_kot"]).all()
 
 

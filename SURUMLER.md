@@ -11,7 +11,8 @@
 - `ag_mesafe()`: sokak ağında yürüme mesafesi bantları. Yedek ağ kurulumu artık çizgileri kesişimlerden düğümlüyor
   (düğümsüz yol verisinde `erisim()` ağı kopuk kalıyordu).
 - `poster(tema="gunes")`; `kutle(gunes=...)` zemin gölgeleri ve güneşe göre cephe aydınlatması; `levha()` güneşlenme
-  ve gölge panelleri (uydusuz durumda tekrar eden panel yok); `kent3d(renk="gunes")` çatı güneşlenmesi.
+  ve gölge panelleri (uydusuz durumda tekrar eden panel yok); `kent3d(renk="gunes")` çatı güneşlenmesi;
+  3B görüntüleyicide saat kaydırıcısıyla gölge çalışması (gölgeler tarayıcıda hesaplanır).
 - Testler: analitik 45/45 (gündönümü öğle yükseklikleri eklendi), uçtan uca 84/84 (ızgarada 500 m ağ mesafesi
   içindeki sokak uzunluğu = 4r²/a = 10 km).
 
