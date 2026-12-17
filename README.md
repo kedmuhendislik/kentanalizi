@@ -42,7 +42,7 @@ ka.harita(ALAN, YER, R)
 
 | Fonksiyon | İş |
 |---|---|
-| `rapor(alan, yer, dist, kapsam="tam", SDS=None)` | **Tüm analizler tek HTML raporda**; `kapsam="tam"` çevre, kentsel morfometri, erişim ve sentez bölümlerini ekler |
+| `rapor(alan, yer, dist, kapsam="tam", SDS=None, Ss=None, S1=None, zemin_sinifi=None)` | **Tüm analizler tek HTML raporda**; `kapsam="tam"` çevre, kentsel morfometri, erişim ve sentez bölümlerini ekler |
 | `ozet(alan, yer, dist)` | Ölçüm tablosu ve uyarılar |
 | `harita(alan, yer, dist)` | Etkileşimli harita |
 | `disa_aktar(alan, yer, dist)` | QGIS GeoPackage |

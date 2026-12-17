@@ -5157,11 +5157,15 @@ def _rapor_tam(b, alan, yer, dist, boyut, uydu, senaryo_m, SDS, Mw):
           tablo=lambda x: x[0])
     bolum("11b. Aktif faylar (GEM; Wells ve Coppersmith 1994)", faylar, alan, yer, dist, onizleme=False,
           tablo=lambda x: x.drop(columns="geometry").head(10))
-    bolum("11c. Güneşlenme, 21 Mart (BRE 209)", golge, alan, yer, dist, onizleme=False,
-          gorsel=f"{r_}/{alan}_{dist}_gunes_0321.png", tablo=lambda x: x[1])
+    bolum("11c. Güneşlenme, 21 Mart (BRE 209)", golge, alan, yer, dist, res=max(4, int(round(dist / 250))),
+          onizleme=False, gorsel=f"{r_}/{alan}_{dist}_gunes_0321.png", tablo=lambda x: x[1])
     bolum("11d. Kentsel pürüzlülük ve havalandırma (Macdonald 1998)", puruzluluk, alan, yer, dist, boyut,
           onizleme=False, gorsel=f"{r_}/{alan}_{dist}_z0.png")
-    bolum("11e. 3B kent modeli (LoD1: HTML, CityJSON, OBJ, DXF)", kent3d, alan, yer, dist, onizleme=False)
+    if dist <= 1500:
+        bolum("11e. 3B kent modeli (LoD1: HTML, CityJSON, OBJ, DXF)", kent3d, alan, yer, dist, onizleme=False)
+    else:
+        b.append(("11e. 3B kent modeli (LoD1)", f"<p>3B model mahalle ölçeğinde üretilir (yarıçap ≤ 1500 m; bu rapor "
+                  f"{dist} m): <code>ka.kent3d('{alan}', yer, 1000)</code>. Büyük alanda dosyalar telefonda ağırlaşır.</p>"))
     bolum("11f. Görünürlük (merkezden, göz 1,7 m)", gorunurluk, alan, yer, dist, res=max(4, int(round(dist / 200))),
           onizleme=False, gorsel=f"{r_}/{alan}_{dist}_gorunurluk.png")
     sz = bolum("12. Sentez: tehlike × maruziyet ve kentsel rehber", sentez, alan, yer, dist, boyut, senaryo_m, uydu,
