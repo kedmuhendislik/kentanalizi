@@ -34,7 +34,7 @@ requests.get = lambda *a, **k: _Yanit()
 
 # ---- sahte veri
 c = gpd.GeoSeries([Point(Y[1], Y[0])], crs=4326)
-utm = c.estimate_utm_crs()
+utm = ka._metrik_crs(*Y)          # Türkiye: TUREF/TM42
 cx, cy = c.to_crs(utm).iloc[0].coords[0]
 
 
@@ -51,17 +51,19 @@ for i in range(-14, 15):
         hw.append("primary" if i % 10 == 0 else "secondary" if i % 4 == 0 else "residential")
 kaydet("yol", yollar, highway=hw, name=[None] * len(hw), length=[1.0] * len(hw))
 nehir = LineString([(cx - 1600, cy + 600), (cx, cy + 300), (cx + 1600, cy + 500)])
-kaydet("su", [nehir.buffer(30), nehir], natural=["water", None])
+kaydet("su", [nehir.buffer(30), nehir], natural=["water", None], waterway=[None, "river"])
 binalar = [affinity.translate(Polygon([(0, 0), (14, 0), (14, 10), (0, 10)]), cx + i * 100 + 20, cy + j * 100 + 20)
            for i in range(-12, 12) for j in range(-12, 12)]
 kaydet("bina", binalar, building=["yes"] * len(binalar), **{"building:levels": [str(np.random.randint(1, 9)) for _ in binalar]})
-kaydet("yesil", [Point(cx + 400, cy - 500).buffer(150)], leisure=["park"])
+kaydet("yesil", [Point(cx + 400, cy - 500).buffer(150), Point(cx - 600, cy + 200).buffer(20)], leisure=["park", "playground"])
 kaydet("tarim", [Polygon([(cx - 1500, cy - 1500), (cx - 700, cy - 1500), (cx - 700, cy - 900), (cx - 1500, cy - 900)])], landuse=["farmland"])
 kaydet("sanayi", [Polygon([(cx + 600, cy - 1400), (cx + 1400, cy - 1400), (cx + 1400, cy - 700), (cx + 600, cy - 700)]),
                   Polygon([(cx - 400, cy - 400), (cx - 100, cy - 100), (cx - 100, cy - 400), (cx - 400, cy - 100)])],
        name=["Rafineri", "Papyon (geçersiz geometri)"], landuse=["industrial", "industrial"])
-kaydet("saglik", [Point(cx + 300 * k, cy - 200 * k) for k in range(-3, 4)], amenity=["clinic"] * 7)
-kaydet("okul", [Point(cx - 250 * k, cy + 150 * k) for k in range(-2, 3)], amenity=["school"] * 5)
+kaydet("saglik", [Point(cx + 300 * k, cy - 200 * k) for k in range(-3, 4)], amenity=["clinic"] * 7,
+       name=["1 Nolu Aile Sağlığı Merkezi", "Özel Klinik", None, "BATMAN 3 NOLU AİLE SAĞLIĞI MERKEZİ", None, None, "Diş"])
+kaydet("okul", [Point(cx - 250 * k, cy + 150 * k) for k in range(-2, 3)], amenity=["school"] * 4 + ["kindergarten"],
+       name=["Atatürk İlkokulu", "CUMHURİYET ORTAOKULU", "Batman Anadolu Lisesi", "Gap İlköğretim Okulu", "Gül Anaokulu"])
 for k in ("ibadet", "toplanma", "demiryolu", "kapali"):
     kaydet(k, [])
 
@@ -210,6 +212,183 @@ ADIMLAR.append(("rapor", lambda: ka.rapor(A, Y, R, esik=8, su_m=400, SDS=0.485, 
 ADIMLAR.append(("rapor_bolumler", lambda: (lambda h: h if all(b in h for b in ("4c-2. Sıvılaşma", "4b-2. Vs30", "LPI"))
                                            else (_ for _ in ()).throw(AssertionError("rapor bölümü eksik")))(
     open(f"{ka.CIKTI}/{A}/rapor/{A}_{R}_rapor.html", encoding="utf-8").read())))
+
+
+# ---- uydu verisi taklidi (Planetary Computer STAC yerine)
+import datetime as _dt
+
+
+class _Varlik:
+    def __init__(self, href):
+        self.href = href
+
+
+class _Oge:
+    def __init__(self, kol, i):
+        self.id = f"{kol}-{i}"
+        self.datetime = _dt.datetime(2023, 7, 10 + i)
+        self.properties = {"eo:cloud_cover": 5 + i, "s2:processing_baseline": "05.09",
+                           "esa_worldcover:product_version": "2.0.0"}
+        anahtar = {"sentinel-2-l2a": ["B04", "B08", "SCL"], "landsat-c2-l2": ["lwir11", "qa_pixel"],
+                   "esa-worldcover": ["map"], "jrc-gsw": ["transitions", "occurrence"]}[kol]
+        self.assets = {k: _Varlik(f"sahte://{kol}/{k}/{i}") for k in anahtar}
+
+
+def _sahte_ara(kol, bbox, tarih=None, sorgu=None, n=200):
+    return [_Oge(kol, i) for i in range({"esa-worldcover": 1, "jrc-gsw": 1}.get(kol, 3))]
+
+
+def _sahte_oku(href, tr, shape, crs, yontem="nearest", kayip=None):
+    H, W = shape
+    gx = tr.c + (np.arange(W) + 0.5) * tr.a
+    gy = tr.f + (np.arange(H) + 0.5) * tr.e
+    XX, YY = np.meshgrid(gx - cx, gy - cy)
+    r = np.hypot(XX, YY)
+    nehir_m = np.abs(YY - (300 + 0.15 * np.abs(XX))) < 40
+    sahne = int(href.rsplit("/", 1)[1])
+    k = href.split("/")[3]
+    if k == "B04":
+        return (1000 + 900 - 400 * np.exp(-((XX - 400) ** 2 + (YY + 500) ** 2) / 2e4)).astype("float32")
+    if k == "B08":
+        return (1000 + 2200 + 1500 * np.exp(-((XX - 400) ** 2 + (YY + 500) ** 2) / 2e4) - 800 * (r < 700)).astype("float32")
+    if k == "SCL":
+        a = np.full(shape, 4.0, "float32")
+        a[(r < 200) & (sahne == 0)] = 9
+        a[nehir_m] = 6
+        return a
+    if k == "lwir11":
+        K = 303 + 12 * np.exp(-r ** 2 / 8e5) - 6 * nehir_m
+        return ((K - 149.0) / 0.00341802).astype("float32")
+    if k == "qa_pixel":
+        a = np.full(shape, 21824.0, "float32")
+        a[(r < 250) & (sahne == 1)] = 21824 | 8
+        return a
+    if k == "map":
+        a = np.full(shape, 30.0, "float32")
+        a[r < 1000] = 50
+        a[(XX - 400) ** 2 + (YY + 500) ** 2 < 150 ** 2] = 10
+        a[(XX < -700) & (YY < -900)] = 40
+        a[nehir_m] = 80
+        return a
+    if k == "transitions":
+        return np.where(nehir_m, 1.0, np.nan).astype("float32")
+    if k == "occurrence":
+        return np.where(nehir_m, 95.0, 0.0).astype("float32")
+    raise KeyError(k)
+
+
+ka._stac_ara = _sahte_ara
+ka._stac_oku = _sahte_oku
+
+
+def _bitki():
+    k, t = ka.bitki(A, Y, R, yil=2023, onizleme=False)
+    assert 0.2 < float(np.nanmedian(k.dizi)) < 0.8, np.nanmedian(k.dizi)
+    assert "yapılaşmış" in set(t["sinif"])
+    return k
+
+
+def _sicaklik():
+    k, t = ka.sicaklik(A, Y, R, yillar=(2023, 2023), onizleme=False)
+    fark = float(t.loc[t["gosterge"] == "yüzey ısı adası farkı (K)", "deger"].iloc[0])
+    assert fark > 0, fark
+    assert 28 < float(np.nanmedian(k.dizi)) < 45
+    return k
+
+
+def _su():
+    hk, t, ag = ka.su(A, Y, R, drenaj_km2=0.3, onizleme=False)
+    assert len(ag) > 0 and (t["alan_ha"].diff().dropna() >= 0).all()
+    return hk
+
+
+def _yass():
+    import pandas as pd
+    rng = np.random.default_rng(3)
+    nok = []
+    for i in range(18):
+        dx, dy = rng.uniform(-1300, 1300, 2)
+        from pyproj import Transformer
+        lon, lat = Transformer.from_crs(utm, 4326, always_xy=True).transform(cx + dx, cy + dy)
+        nok.append({"kuyu": f"K{i}", "enlem": lat, "boylam": lon, "yass_m": 3 + 0.002 * (dx + 1300) + rng.normal(0, 0.3)})
+    nok.append({"kuyu": "KURU", "enlem": Y[0], "boylam": Y[1], "yass_m": None})
+    K, S, cv = ka.yeraltisuyu(A, Y, R, veri=pd.DataFrame(nok), onizleme=False)
+    assert cv.iloc[0]["RMSE_m"] < 1.5, cv
+    return K
+
+
+ADIMLAR += [
+    ("koordinat_cevir_ED50", lambda: _koord()),
+    ("vaka_paketi", lambda: (ka.vaka(Y)["kod"] == "batman") or (_ for _ in ()).throw(AssertionError("paket"))),
+    ("egriler_dxf", lambda: (lambda g: len(g) > 5 or (_ for _ in ()).throw(AssertionError("eğri")))(ka.egriler(A, Y, R))),
+    ("arazi_yer_sekli", lambda: ka.arazi(A, Y, R, onizleme=False)),
+    ("profil", lambda: (lambda p: p["kot"].notna().all() or (_ for _ in ()).throw(AssertionError("profil")))(
+        ka.profil(A, Y, R, aci=45))),
+    ("bitki_ndvi", _bitki),
+    ("sicaklik_lst", _sicaklik),
+    ("su_hand_taskin", _su),
+    ("yeraltisuyu_kriging", _yass),
+    ("morfoloji", lambda: ka.morfoloji(A, Y, R)),
+    ("gok_gorus_svf", lambda: ka.gok_gorus(A, Y, 600, res=4, yaricap=60, yon=8, onizleme=False)),
+    ("lcz", lambda: ka.lcz(A, Y, R, onizleme=False)),
+    ("donatilar_ad_ile", lambda: _donati()),
+    ("erisim_mpyy_una", lambda: _erisim()),
+    ("mekansal_istatistik", lambda: _istat()),
+    ("sentez_rehber", lambda: _sentez()),
+    ("kesit", lambda: ka.kesit(A, Y, R, aci=0, onizleme=False)),
+    ("levha_A2", lambda: _levha()),
+]
+for tema in ("isi", "bitki", "su"):
+    ADIMLAR.append((f"poster_{tema}", lambda t=tema: ka.poster(A, Y, R, tema=t, format="kare", onizleme=False)))
+ADIMLAR.append(("rapor_tam", lambda: _rapor_tam()))
+
+
+def _rapor_tam():
+    h = open(ka.rapor(A, Y, R, esik=8, su_m=400, kapsam="tam"), encoding="utf-8").read()
+    for b in ("12. Sentez", "11. Donatı", "8. Yüzey suyu", "10b. Yerel iklim", "9b. Yaz yüzey", "7b. Eş yükselti"):
+        assert b in h, b
+    assert "class='hata'" not in h.split("7. Arazi")[1], "tam rapor bölümlerinde hata var"
+
+
+def _koord():
+    import pandas as pd
+    t = pd.DataFrame({"kuyu": ["SK1", "AC1"], "x": [4197081.657, 424763.443], "y": [424582.0945, 4196967.011]})
+    r = ka.koordinat_cevir(t, "ED50/TM42")
+    assert abs(r.loc[0, "enlem"] - 37.901407) < 1e-5 and abs(r.loc[0, "boylam"] - 41.142413) < 1e-5, r
+    assert abs(r.loc[1, "enlem"] - 37.9004) < 1e-3, r
+
+
+def _donati():
+    d = ka.donatilar(A, Y, R)
+    turler = set(d["tur"])
+    beklenen = {"ilkokul", "ortaokul", "lise", "kres_anaokulu", "aile_sagligi", "oyun_alani"}
+    assert beklenen <= turler, turler
+    assert (d["tur"] == "aile_sagligi").sum() == 2
+
+
+def _erisim():
+    t, b, hx = ka.erisim(A, Y, R, onizleme=False)
+    assert {"ilkokul", "aile_sagligi"} <= set(t["donati"]) and t["bina_kapsam_%"].between(0, 100).all()
+    assert (b["gravity_ilkokul"] >= 0).all()
+
+
+def _istat():
+    _, _, hx = ka.morfoloji(A, Y, R)
+    hx, oz = ka.mekansal_istatistik(hx, "yogunluk_bsf_%", alan=A, onizleme=False)
+    rho, p = ka.iliski(hx, alan=A, onizleme=False)
+    assert "yogunluk_bsf_%_kume" in hx.columns
+
+
+def _sentez():
+    hx, mat, kt = ka.sentez(A, Y, R, senaryo_m=2.0, onizleme=False)
+    assert mat.to_numpy().sum() > 0 and "oncelik" in hx.columns and "on_uygunluk" in hx.columns
+    ka.sentez_harita(hx)
+
+
+def _levha():
+    ad = ka.levha(A, Y, R, aci=0, onizleme=False)
+    svg = open(ad + ".svg", encoding="utf-8").read()
+    assert all(g in svg for g in ("panel_kesit", "zemin_cizgisi", "kesit_hatti")), "levha grupları eksik"
 
 hatalar = []
 for ad, f in ADIMLAR:

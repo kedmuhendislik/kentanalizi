@@ -24,7 +24,7 @@ Koordinat ya da yer adı verilir; araç OpenStreetMap'ten kent katmanlarını in
 # Başlat
 from google.colab import drive
 drive.mount('/content/drive')
-!pip install osmnx rasterio -q
+!pip install osmnx rasterio momepy esda pykrige ezdxf pystac-client planetary-computer -q
 !rm -rf /content/kod && git clone -q --depth 1 https://github.com/kedmuhendislik/kentanalizi /content/kod
 import sys, importlib
 sys.path.insert(0, '/content/kod')
@@ -42,7 +42,7 @@ ka.harita(ALAN, YER, R)
 
 | Fonksiyon | İş |
 |---|---|
-| `rapor(alan, yer, dist, SDS=None, vs30_olcum=False)` | **Tüm analizler tek HTML raporda** (SDS verilirse sıvılaşma bölümü) |
+| `rapor(alan, yer, dist, kapsam="tam", SDS=None)` | **Tüm analizler tek HTML raporda**; `kapsam="tam"` çevre, kentsel morfometri, erişim ve sentez bölümlerini ekler |
 | `ozet(alan, yer, dist)` | Ölçüm tablosu ve uyarılar |
 | `harita(alan, yer, dist)` | Etkileşimli harita |
 | `disa_aktar(alan, yer, dist)` | QGIS GeoPackage |
@@ -71,7 +71,41 @@ ka.harita(ALAN, YER, R)
 | `baglam(alan, yer, dist)` | Bölgesel jeoloji (Macrostrat) ve NASA heyelan duyarlılığı dağılımı |
 | `jeoloji(yer)` | Noktadaki jeolojik birimler, ayrıntılıdan kabaya |
 | `dik_alanlar(alan, yer, dist, esik)` | Eşikten dik DEM hücreleri |
-| `dem(alan, yer, dist)` | Copernicus 30 m yükseklik modeli (UTM, önbellekli) |
+| `dem(alan, yer, dist)` | Copernicus 30 m yükseklik modeli (TUREF/TM3, önbellekli) |
+
+### Çevre: arazi, su, bitki örtüsü, ısı
+
+| Fonksiyon | İş |
+|---|---|
+| `egriler(alan, yer, dist, aralik)` | Eş yükselti eğrileri → GeoPackage + **DXF (CAD, ulusal koordinat)** |
+| `arazi(alan, yer, dist)` | Yer şekli (Weiss 2001 TPI: vadi…sırt), bakı dağılımı |
+| `profil(alan, yer, dist, a, b)` | Yükseklik profili tablosu |
+| `su(alan, yer, dist, senaryolar)` | Drenaj ağı, HAND, **taşkın senaryoları** (HAND ≤ h) ve maruz bina/nüfus; JRC yüzey suyu |
+| `yeraltisuyu(alan, yer, dist)` | YASS haritası: IDW / sıradan kriging / regresyon kriging (HAND), LOOCV ile seçim |
+| `bitki(alan, yer, dist, yil)` | Sentinel-2 medyan NDVI (10 m) + ESA WorldCover 2021 sınıfları |
+| `sicaklik(alan, yer, dist, yillar)` | Landsat 8/9 yaz yüzey sıcaklığı, yüzey ısı adası farkı |
+
+### Kent: morfometri, iklim, erişim, istatistik
+
+| Fonksiyon | İş |
+|---|---|
+| `morfoloji(alan, yer, dist)` | Fleischmann ve diğ. (2020) altı karakter: boyut, biçim, dağılım, yoğunluk (BSF, emsal), bağlantı (H/W, kavşak, yönelim düzeni φ), çeşitlilik |
+| `gok_gorus(alan, yer, dist)` | Sokak düzeyinde gök görüş faktörü (SVF) |
+| `lcz(alan, yer, dist)` | Yerel iklim bölgeleri (Stewart ve Oke 2012) |
+| `donatilar(alan, yer, dist)` / `erisim(...)` | MPYY Madde 12 yürüme mesafeleriyle donatı kapsamı (nüfus %), UNA Reach/Gravity |
+| `mekansal_istatistik(hx, sutun)` | Moran's I, LISA, Getis-Ord Gi* sıcak/soğuk noktalar |
+| `iliski(hx)` | Göstergeler arası Spearman korelasyonu |
+
+### Sentez ve ürünler
+
+| Fonksiyon | İş |
+|---|---|
+| `sentez(alan, yer, dist)` | Zemin–su–topoğrafya–kent birleşimi: ÖA/UOA ön etiketleri, tehlike × maruziyet matrisi, **kentsel rehber kararları** (R1–R7) |
+| `sentez_harita(hx)` | Öncelik haritası (etiket ve kararlar üstünde) |
+| `kesit(alan, yer, dist, aci)` | Kentsel kesit: zemin çizgisi, binalar, sokaklar, 30 m zemin sınıfı bandı, YASS, taşkın derinliği |
+| `levha(alan, yer, dist)` | Editoryal A2 pafta: 7 panel + tüm genişlikte kesit (yazısız, SVG katmanlı) |
+| `koordinat_cevir(tablo, "ED50/TM42")` | Rapor koordinatlarını (ED50/ITRF96, TM/UTM) enlem-boylama çevirir |
+| `vaka(yer)` | Konumun vaka paketi (yayımlanmış yerel ölçümler, bölgesel parametreler) |
 
 ### Poster
 
@@ -81,7 +115,7 @@ ka.poster(ALAN, YER, R, tema="monokrom", format="A3", renk="#1d4e89", kenar=0.05
 ka.poster(ALAN, YER, 1500, tema="nolli", format="kare")
 ```
 
-- **tema:** `zemin` (TBDY ön zemin sınıfı alanları + kent ağı) · `eskiz` (kalem eskizi; `bina=True` ile bina konturları) · `topo` (rölyef gölgesi + eş yükselti eğrileri; `renk` ile palet) · `pafta` (analitik, tarama desenli) · `monokrom` (tek renk zemin, beyaz ana ağ) · `gece` (koyu zemin, parlak tek renk, km ızgarası) · `nolli` (figür-zemin, binalar siyah)
+- **tema:** `isi` (yaz yüzey sıcaklığı) · `bitki` (NDVI) · `su` (drenaja göre yükseklik) · `zemin` (TBDY ön zemin sınıfı alanları + kent ağı) · `eskiz` (kalem eskizi; `bina=True` ile bina konturları) · `topo` (rölyef gölgesi + eş yükselti eğrileri; `renk` ile palet) · `pafta` (analitik, tarama desenli) · `monokrom` (tek renk zemin, beyaz ana ağ) · `gece` (koyu zemin, parlak tek renk, km ızgarası) · `nolli` (figür-zemin, binalar siyah)
 - **format:** `ig` 3:4 · `kare` · `dikey` 9:16 · `A4` · `A3` · `A2` (300 dpi)
 - **renk**, **vurgu**, **vurgu_renk**, **bina**, **izgara**, **kenar**, **ust_bosluk** ile ayarlanır
 - Çıktı: Drive'da `kentanalizi/cikti/poster/`. SVG'de her katman ayrı grup (`yol_arter`, `su`, `vurgu_saglik_nokta`, `atif` …)
@@ -92,10 +126,17 @@ ka.poster(ALAN, YER, 1500, tema="nolli", format="kare")
 ## Test ve doğrulama
 
 ```
-python testler/uctan_uca.py            # sahte kent verisiyle tüm fonksiyonlar (ağ gerekmez)
+python testler/uctan_uca.py            # sahte kent ve sahte uydu verisiyle tüm fonksiyonlar (ağ gerekmez)
 python testler/kiyas_alpaslan2025.py   # sıvılaşma modülü ↔ yayımlanmış Batman vakası
+python testler/kiyas_analitik.py       # SVF, LCZ, HAND, eğri, Moran, Gravity, kriging ↔ analitik çözümler
 ```
 Her mühendislik modülü yöntem + yayımlanmış kıyas vakası + sınır etiketiyle gelir. Kayıtlar: [KIYAS.md](KIYAS.md).
+
+## Koordinat sistemi
+
+Türkiye içinde tüm mesafe, alan, eğim ve tampon hesapları ulusal sistemde yapılır: **TUREF (ITRF96) / 3° TM**
+(EPSG:5253–5259; Batman TM42 = EPSG:5258). Dışında UTM. DXF ve GeoPackage çıktıları bu sistemdedir; belediye
+halihazır haritalarıyla doğrudan üst üste gelir. Haritalar yalnız görüntülemede EPSG:4326'ya çevrilir.
 
 ## Drive klasör düzeni
 
@@ -106,12 +147,17 @@ kentanalizi/
   cikti/<alan>/qgis     GeoPackage
   cikti/<alan>/poster   SVG, PDF, PNG
   cikti/<alan>/rapor    HTML raporlar
+  cikti/<alan>/raster   hızlı görünümler (NDVI, yüzey sıcaklığı, HAND, LCZ, öncelik)
+  cikti/<alan>/cad      DXF (eş yükselti eğrileri)
 ```
 
 ## Sınırlar
 
 - Jeolojik bağlam bölge ölçeğidir (Macrostrat 1/1M–1/5M, NASA 1 km); ayrıntı için MTA 1/25.000 verisi gerekir.
 - Vs30 ve zemin sınıfı topoğrafik eğimden türetilmiş birinci derece tahmindir; TBDY 2018 kapsamında zemin sınıfı yerinde ölçümle belirlenir.
+- Taşkın senaryosu (HAND ≤ h) kanal seviyesinin h m yükselme varsayımıdır; debi/tekerrür hesabı değildir.
+- Yüzey sıcaklığı uydu ölçümüdür (yüzey, ~10:30), hava sıcaklığı değildir; termal bant özgün çözünürlüğü 100 m'dir.
+- Sentez ve rehber kararları ön değerlendirmedir; ÖA/UOA sınıfı imar planına esas etütle kesinleşir.
 - Sıvılaşma deney noktalarında tetiklenme kontrolüdür; sıvılaşma sonrası oturma ve yanal yayılma hesaplanmaz. SDS AFAD TDTH'den alınır.
 - Yükseklik modeli 30 m çözünürlüklüdür: bölge ve mahalle ölçeği içindir; parsel/proje hesabında halihazır harita veya yerinde ölçüm gerekir.
 
@@ -120,4 +166,4 @@ kentanalizi/
 
 ## Atıf
 
-Veri © OpenStreetMap katkıcıları (ODbL). Yükseklik: Copernicus DEM GLO-30 © DLR e.V., Airbus DS; AB ve ESA. Jeoloji: Macrostrat (CC BY 4.0). Nüfus: Meta/CIESIN HRSL veya WorldPop (CC BY 4.0). Heyelan duyarlılığı: NASA GSFC, Stanley ve Kirschbaum (2017). Üretilen görsellerde atıf zorunludur; poster motoru otomatik ekler.
+Veri © OpenStreetMap katkıcıları (ODbL). Uydu: Sentinel-2 L2A © Copernicus/ESA; Landsat 8/9 C2 L2 (USGS); ESA WorldCover 2021 (CC BY 4.0); JRC Global Surface Water (Pekel ve diğ. 2016) — Microsoft Planetary Computer üzerinden. Yükseklik: Copernicus DEM GLO-30 © DLR e.V., Airbus DS; AB ve ESA. Jeoloji: Macrostrat (CC BY 4.0). Nüfus: Meta/CIESIN HRSL veya WorldPop (CC BY 4.0). Heyelan duyarlılığı: NASA GSFC, Stanley ve Kirschbaum (2017). Üretilen görsellerde atıf zorunludur; poster motoru otomatik ekler.

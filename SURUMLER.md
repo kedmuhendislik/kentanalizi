@@ -1,5 +1,29 @@
 # Sürümler
 
+## 0.23.0 — çevre, kentsel morfometri, sentez ve editoryal ürünler
+- **Ulusal metrik koordinat:** Türkiye'de tüm ölçümler TUREF/TM3'te (EPSG:5253–5259), dışında UTM. Yükseklik
+  modeli önbelleği otomatik yeniden hazırlanır. Web Mercator (EPSG:3857) ile yapılan iki tampon hatası düzeltildi
+  (Batman enleminde %27 kısa çıkıyordu).
+- `koordinat_cevir()`: ED50/ITRF96, 3° TM ve UTM rapor koordinatları; X=kuzey geleneği satır bazında tanınır.
+  `sondaj()`, `sivilasma()`, `vs30_kiyas()`, `yeraltisuyu()` x/y + `sistem=` kabul eder.
+- **Vaka paketleri** (`VAKALAR`, `vaka()`): şehre özgü sabitler koddan çıktı. Batman paketi: Vs30 ölçümleri,
+  çökme doğrultusu, yeraltı suyu notu, kaynaklar. Paketsiz konumda `obruk()` doğrultusuz çalışır,
+  `vs30_kiyas()` kendi ölçümünü ister.
+- Arazi: `egriler()` (GPKG + DXF), `arazi()` (Weiss 2001 TPI yer şekli, bakı), `profil()`.
+- Su: `su()` — Priority-Flood+ε, D8, HAND, OSM dere/ırmak yakma (sulama kanalları hariç), drenaj ağı,
+  HAND ≤ h taşkın senaryoları ve maruz bina/nüfus, JRC yüzey suyu geçiş sınıfları.
+- `yeraltisuyu()`: IDW / sıradan kriging / regresyon kriging (HAND), LOOCV ile seçim, kriging std, güven bölgesi.
+- Uydu (Planetary Computer, hesap gerektirmez): `bitki()` Sentinel-2 NDVI (işlem temeli 04.00 ofseti, SCL maskesi),
+  ESA WorldCover; `sicaklik()` Landsat 8/9 yüzey sıcaklığı (QA_PIXEL maskesi), yüzey ısı adası farkı.
+- Kent: `morfoloji()` (momepy; Fleischmann ve diğ. 2020 altı karakter), `gok_gorus()` (SVF), `lcz()`
+  (Stewart ve Oke 2012), `donatilar()`/`erisim()` (MPYY Madde 12 mesafeleri, UNA Reach/Gravity),
+  `mekansal_istatistik()` (Moran, LISA, Gi*), `iliski()` (Spearman).
+- `sentez()`: ÖA/UOA ön etiketleri, tehlike × maruziyet öncelik matrisi, R1–R7 kentsel rehber kararları
+  (dayanaklarıyla), zemin–yapı kesişim bulguları; `sentez_harita()`.
+- Ürün: `kesit()` kentsel kesit, `levha()` editoryal A2 pafta, poster temaları `isi`, `bitki`, `su`.
+- `rapor(kapsam="tam")`: yeni modüllerin bölümleri.
+- Testler: uçtan uca 64/64 (sahte uydu verisi dahil), analitik kıyaslar 28/28 (`testler/kiyas_analitik.py`).
+
 ## 0.22.0 — sıvılaşma (ÖA-1.1) ve Vs30 ölçüm kıyası
 - `sivilasma()`: TBDY 2018 16.6 eleme sırası (YASS, 20 m, PI ≥ 12, zemin türü, N1,60 ≥ 30, DTS = 4 muafiyetleri) ve
   Ek 16B SPT yöntemi; Vs varsa Andrus ve Stokoe (2000) aynı deprem yüküyle (amax = 0,4·SDS); deney başına FS,

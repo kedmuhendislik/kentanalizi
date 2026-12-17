@@ -12,6 +12,13 @@ Kaynak kabul ölçütü: yöntem doğru (yönetmelik/yayınla karşılaştırıl
 | Şişme `sisme` | 7 niteliksel sınıflama + 5 ampirik bağıntı | Tutuş, Akgül, Alpaslan (2021), Batman | sınıflar birebir | `testler/uctan_uca.py` |
 | SPT zemin sınıfı `sondaj` | TBDY 2018 Tablo 16.1, (N60)30 harmonik ortalama | örnek etüt raporu SK-1 | (N60)30 = 14,8 → ZE/ZD sınırı | `testler/uctan_uca.py` |
 | Vs30 tahmini `vs30` | Wald ve Allen (2007), aktif tektonik eşikler (USGS) | Can (2021), Şekho (2023) MASW, 14 mahalle | Colab'da `vs30_kiyas` | `testler/uctan_uca.py` |
+| Gök görüş faktörü `gok_gorus` | Zakšek ve diğ. (2011) ufuk açısı, kosinüs ağırlıklı | sonsuz kanyon: Oke (1981) cos(arctan 2H/W) | 3 geometride ±0,015 | `testler/kiyas_analitik.py` |
+| LCZ `lcz` | Stewart ve Oke (2012) Tablo 3 | tablo iç tutarlılığı + aralık ortaları | 15/15 | `testler/kiyas_analitik.py` |
+| HAND / taşkın `su` | Priority-Flood+ε, D8, HAND | V vadisi: HAND = eğim × uzaklık; çukur dolgusu | sapma 0,00 m | `testler/kiyas_analitik.py` |
+| Eş yükselti `egriler` | contourpy | koni: eğri uzunluğu = 2πr | %0,0 | `testler/kiyas_analitik.py` |
+| Mekânsal istatistik | Moran, LISA, Gi* (esda) | dama ≈ 0, şerit ≈ −0,5, eğim > 0,9 (kraliçe) | uyumlu | `testler/kiyas_analitik.py` |
+| Erişim `erisim` | UNA Gravity (Sevtsuk ve Mekonnen 2012), MPYY Md. 12 | e^(−βd) elle hesap | birebir | `testler/kiyas_analitik.py` |
+| YASS `yeraltisuyu` | OK / RK / IDW, LOOCV | sentetik alan; ortak değişkenli alan | RK < 0,7×OK | `testler/kiyas_analitik.py` |
 
 ---
 
@@ -99,3 +106,25 @@ Yenişehir, Bayındır, Çalıtepe) ölçüm ZC iken tahminin ZD kalması.
 - **Şekho (2023) SPT veritabanı** (45 kuyu, koordinatlı): başlıkta N1,60 yazıyor ama bazı kuyularda değerler tam sayı
   (ham N mi N1,60 mı belirsiz); refü (R) değerleri ortalamaya farklı katılmış; SK18 enlemi iki çizelgede farklı (37,9023 / 37,8923);
   çoğu kuyu 10 m'de bitiyor. TBDY (N60)30 hesabına uygun değil; kıyasta kullanılmadı.
+
+
+## 6. Aralık 2026 kaynak seti (11 PDF) — değerlendirme
+
+| Kaynak | Tür | Karar | Kullanım |
+|---|---|---|---|
+| Stewart ve Oke (2012), BAMS 93(12) — LCZ | hakemli makale | **kabul** | `lcz()` Tablo 3 aralıkları birebir; tablo kendi içinde tutarlı (kanyon SVF ↔ H/W, test) |
+| Sevtsuk ve Mekonnen (2012), RIG 22(2) — UNA | hakemli makale | **kabul** | `erisim()` Reach ve Gravity tanımları, β = 0,00217 /m |
+| Fleischmann ve diğ. (2020), EPB:UAC 47(5) | hakemli makale | **kabul** | `morfoloji()` ölçülerinin altı karakter sınıflaması |
+| Boeing (2025), arXiv:2505.00736 — OSMnx | ön baskı (yazılımın yazarı) | **kabul (yöntem)** | yönelim düzeni φ (Boeing 2019), ağ ölçüleri |
+| OSMnx 2.2 belgeleri | yazılım belgesi | **kabul (API)** | fonksiyon imzaları |
+| Rey, Arribas-Bel, Wolf — PySAL ile coğrafi veri bilimi (atölye) | ders notu, PySAL 1.11 | **kabul (kavram)** | kraliçe komşuluk, satır standardizasyonu, Moran; API eski olduğu için kod esda 2.x'e göre yazıldı |
+| Eren (2019) YL tezi, Batman Üniv. — riskli binalar, Tılmerç | tez, ölçülmüş veri | **kabul** | Batman vaka paketi yeraltı suyu notu: sınırlı hacimli, mevsimsel askıda kum akiferi. 8 sondaj koordinatı ED50/TM42; AÇ-1 satırında X/Y yer değiştirmiş — `koordinat_cevir()` bunu satır bazında tanır (test) |
+| Aydın (2019), YYÜ Tar. Bil. Derg. 29(1) | derleme makale | **bilgi** | Batman Çayı alüvyonunda YASS 9–10 m, Lahti alanlarında 25–30 m (DSİ'ye dayalı) — vaka paketi notu |
+| Karaaslan (2024) YL tezi — Sason kaynak suları | tez, ölçülmüş veri | **bilgi** | kent dışında (Sason); su kalitesi kapsam dışı |
+| Dinç ve Keskin (2017) — Hasankeyf petrografisi | hakemli makale | **bilgi** | bölgesel stratigrafi (Germav, Gercüş, Hoya, Şelmo) |
+| Kumar ve Swami (2021) — Python for Geospatial Analysis and GIS | düşük nitelikli dergi | **ret** | yazım ve içerik hataları ("GeoPandus", "Shapley"), yöntem içermiyor |
+
+Ek doğrulamalar (web): Planetary Computer varlık adları ve ölçek katsayıları (Landsat lwir11: 0,00341802 / 149,0 K;
+yansıma 0,0000275 / −0,2), Landsat QA_PIXEL bitleri (USGS), Sentinel-2 işlem temeli 04.00 ofseti (−1000, ESA),
+ESA WorldCover sınıf kodları, JRC GSW varlıkları, MPYY Madde 12 yürüme mesafeleri, kişi başı 10 m² yeşil alan
+(MPYY Ek-2; birden çok hakemli ikincil kaynakta; Ek-2 tablosunun kendisi okunamadı), TUREF/TM EPSG kodları (pyproj).
