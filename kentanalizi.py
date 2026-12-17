@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.21.3"
+SURUM = "0.22.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -1485,11 +1485,14 @@ def _gorsel_html(yol, gen=900):
     return f"<img src='data:image/jpeg;base64,{_b64.b64encode(b.getvalue()).decode()}'>"
 
 
-def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=None):
+def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=None,
+          SDS=None, Mw=7.5, vs30_olcum=False):
     """Tüm analizleri tek, bağımsız HTML raporda toplar → cikti/<alan>/rapor/.
 
     Bölümler: alan özeti, veri uyarıları, topografya, bölgesel jeolojik bağlam,
-    geoteknik inceleme adayları, hekzagon göstergeleri, posterler, atıflar ve sınırlar.
+    geoteknik inceleme adayları, zemin sınıfı, sondaj, sıvılaşma (SDS verilirse), şişme, çökme,
+    hekzagon göstergeleri, posterler, atıflar ve sınırlar.
+    vs30_olcum=True: Vs30 tahmini yayımlanmış ölçümlerle kıyaslanır (mahalle adları çevrimiçi aranır).
     """
     lat, lon = konum(yer)
     km2 = (2 * dist / 1000) ** 2
@@ -1527,6 +1530,12 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
     b.append(("4b. Zemin sınıfı ön tahmini (Vs30, TBDY 2018)",
               _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(zv[1] if zv else None)))
 
+    if vs30_olcum:
+        vk, t, h = _yakala(vs30_kiyas, alan, yer, dist)
+        cols = ["ad", "olculen_vs30", "olculen_sinif", "tahmin_vs30", "tahmin_sinif", "oran", "uyum", "kaynak", "guven"]
+        b.append(("4b-2. Vs30 tahmininin ölçümle kıyası", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
+                  + _tablo_html(vk[[c for c in cols if c in vk.columns]] if vk is not None else None)))
+
     if os.path.exists(f"{VERI}/{alan}/{alan}_sondaj.csv"):
         sk, t, h = _yakala(lambda: sondaj(alan, yer, dist, grafik=False))
         icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(sk)
@@ -1538,6 +1547,21 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
         except Exception:
             pass
         b.append(("4c. Sondaj verisi (SPT, TBDY 2018)", icerik))
+        if SDS is not None:
+            sv, t, h = _yakala(lambda: sivilasma(alan, SDS=SDS, Mw=Mw, grafik=False))
+            icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
+            if sv is not None:
+                dn, ko = sv
+                icerik += "<h3>Kuyular</h3>" + _tablo_html(ko.drop(columns=["enlem", "boylam"], errors="ignore"))
+                cols = ["kuyu", "derinlik_m", "zemin", "N", "N1_60", "IDI", "N1_60f", "CRR75", "tau_R", "tau_deprem",
+                        "FS", "sonuc", "degerlendirme"]
+                icerik += "<h3>Deneyler</h3>" + _tablo_html(dn[[c for c in cols if c in dn.columns]])
+                try:
+                    _sivi_grafik(alan, dn, ko, onizleme=False)
+                    icerik += _gorsel_html(f"{CIKTI}/{alan}/tablo/{alan}_sivilasma_profil.png", 1200)
+                except Exception:
+                    pass
+            b.append((f"4c-2. Sıvılaşma (TBDY 2018 Ek 16B; SDS={SDS}, Mw={Mw})", icerik))
 
     if os.path.exists(f"{VERI}/{alan}/{alan}_lab.csv"):
         ss, t, h = _yakala(sisme, f"{VERI}/{alan}/{alan}_lab.csv")
@@ -1579,7 +1603,7 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
         if figurler:
             b.append(("6. Görseller", "<div class='galeri'>" + "".join(figurler) + "</div>"))
 
-    atiflar = [ATIF, DEM_ATIF, JEO_ATIF, NASA_ATIF, NUFUS_ATIF, VS30_ATIF, "Şişme yöntemleri: " + SISME_KAYNAK, "Çökme: " + OBRUK_KAYNAK, "Uydu altlığı (yalnız analizde): Esri"]
+    atiflar = [ATIF, DEM_ATIF, JEO_ATIF, NASA_ATIF, NUFUS_ATIF, VS30_ATIF, "Şişme yöntemleri: " + SISME_KAYNAK, "Sıvılaşma: " + SIVI_KAYNAK, "Çökme: " + OBRUK_KAYNAK, "Uydu altlığı (yalnız analizde): Esri"]
     siniri = [
         "OSM verisi gönüllü katkıyla oluşur; eksik katmanlar uyarılarda belirtilmiştir.",
         DEM_NOT,
@@ -1587,6 +1611,7 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
         "Geoteknik inceleme adayları ön tespittir; neden ve stabilite sahada, gerekirse sondaj ve analizle belirlenir.",
         VS30_NOT,
         SONDAJ_NOT,
+        SIVI_NOT,
         SISME_NOT,
         OBRUK_NOT,
         "Nüfus modellenmiş bir dağılımdır (Meta/CIESIN HRSL veya WorldPop); resmî kayıt (TÜİK ADNKS) yerine geçmez.",
@@ -1796,6 +1821,20 @@ def _tbdy(v):
     return "?"
 
 
+def _vs30_raster(alan, yer, dist, olcek_m=900):
+    """Çalışma karesinde Vs30 tahmin ızgarası → (v, transform, crs, çözünürlük)."""
+    from scipy.ndimage import uniform_filter
+    import rasterio
+    z, x0, y0, res = _dem_kare(alan, yer, dist)
+    _, _, crs = dem(alan, yer, dist)
+    zd = np.nan_to_num(z, nan=float(np.nanmean(z)))
+    n = max(int(round(olcek_m / res)), 1)
+    zs = uniform_filter(zd, size=n, mode="nearest")
+    gy, gx = np.gradient(zs, res, res)
+    v = _vs30_egimden(np.hypot(gx, gy))
+    return v, rasterio.transform.from_origin(x0, y0, res, res), crs, res
+
+
 def vs30(alan, yer, dist, olcek_m=900, yeniden=False):
     """Vs30 ve TBDY 2018 ön zemin sınıfı. → (sınıf poligonları GeoDataFrame, özet tablo).
 
@@ -1809,22 +1848,13 @@ def vs30(alan, yer, dist, olcek_m=900, yeniden=False):
         print(f"Vs30 önbellekten okundu ({len(tablo)} sınıf) — yeniden hesap için yeniden=True")
         print("⚠", VS30_NOT)
         return g, tablo
-    from scipy.ndimage import uniform_filter
     import rasterio
     from rasterio import features
-    z, x0, y0, res = _dem_kare(alan, yer, dist)
-    _, _, crs = dem(alan, yer, dist)
-    zd = np.nan_to_num(z, nan=float(np.nanmean(z)))
-    n = max(int(round(olcek_m / res)), 1)
-    zs = uniform_filter(zd, size=n, mode="nearest")
-    gy, gx = np.gradient(zs, res, res)
-    egim_mm = np.hypot(gx, gy)
-    v = _vs30_egimden(egim_mm)
+    v, tr, crs, res = _vs30_raster(alan, yer, dist, olcek_m)
     sinif = np.full(v.shape, 0, dtype="uint8")
     kodlar = {ad: i + 1 for i, (_, _, ad) in enumerate(TBDY_SINIF)}
     for a, b, ad in TBDY_SINIF:
         sinif[(v >= a) & (v < b)] = kodlar[ad]
-    tr = rasterio.transform.from_origin(x0, y0, res, res)
     ters = {i: ad for ad, i in kodlar.items()}
     poli = [{"geometry": __import__("shapely").geometry.shape(g), "sinif": ters[int(d)]}
             for g, d in features.shapes(sinif, mask=sinif > 0, transform=tr)]
@@ -1862,13 +1892,143 @@ def zemin_harita(alan, yer, dist, zemin=None):
     return m
 
 
+# ---------------------------------------------------------------- Vs30 tahmininin ölçümle kıyası
+# Batman'da yayımlanmış MASW ölçümleri (mahalle düzeyi; ölçüm noktası koordinatları kaynakta yok).
+#   Can (2021) YL tezi, Batman Üniv.: Gültepe, Tilmerç, Fatih
+#   Şekho (2023) YL tezi, Dicle Üniv., Tablo 3.3: firma raporlarından derlenmiş, profiller 10–14 m derinliğe
+#   kadar; Vs30 bu derinlikten uzatılmıştır, tabloda bazı tutarsızlıklar var → düşük güven.
+VS30_OLCUM_BATMAN = [
+    ("Gültepe", [300], "Can (2021)", "orta"),
+    ("Tilmerç", [329.9], "Can (2021)", "orta"),
+    ("Fatih", [359.9], "Can (2021)", "orta"),
+    ("Çalıtepe", [451, 396], "Şekho (2023)", "düşük"),
+    ("Gap", [333, 352, 285], "Şekho (2023)", "düşük"),
+    ("Bayındır", [572, 334, 398, 509, 552, 516, 401, 484, 529, 329, 357], "Şekho (2023)", "düşük"),
+    ("Bağlar", [276, 329], "Şekho (2023)", "düşük"),
+    ("Hilal", [295, 284], "Şekho (2023)", "düşük"),
+    ("Bahçelievler", [256, 257], "Şekho (2023)", "düşük"),
+    ("Ziya Gökalp", [349, 338], "Şekho (2023)", "düşük"),
+    ("Kültür", [251, 252, 264, 258], "Şekho (2023)", "düşük"),
+    ("Pınarbaşı", [291, 350, 322], "Şekho (2023)", "düşük"),
+    ("Kardelen", [765, 658], "Şekho (2023)", "düşük"),
+    ("Yenişehir", [496, 334, 503, 650, 728, 613], "Şekho (2023)", "düşük"),
+]
+VS30_KIYAS_NOT = ("Kıyas mahalle düzeyindedir: ölçülen değer mahalledeki profillerin ortancası, tahmin mahalle "
+                  "sınırı içindeki Vs30 ızgarasının ortancasıdır. Ölçüm noktaları bilinmediği için mahalle içi "
+                  "değişim kıyası zayıflatır.")
+
+
+def _mahalle_alani(ad, sehir):
+    """Mahalle sınırı (OSM/Nominatim); bulunamazsa nokta + 400 m tampon → (geometri 4326, tür)."""
+    for sorgu in (f"{ad} Mahallesi, {sehir}, Türkiye", f"{ad}, {sehir}, Türkiye"):
+        try:
+            g = ox.geocode_to_gdf(sorgu)
+            geo = g.geometry.iloc[0]
+            if geo.geom_type in ("Polygon", "MultiPolygon"):
+                return geo, "sınır"
+            p = gpd.GeoSeries([geo], crs=4326).to_crs(3857).buffer(400).to_crs(4326).iloc[0]
+            return p, "nokta+400 m"
+        except Exception:
+            continue
+    return None, "bulunamadı"
+
+
+def vs30_kiyas(alan, yer, dist, olcum=None, sehir="Batman", olcek_m=900):
+    """Vs30 topoğrafik tahminini yayımlanmış MASW ölçümleriyle kıyaslar (yöntemin bu kentteki sınırı).
+
+    olcum: None → VS30_OLCUM_BATMAN; ya da DataFrame/CSV: ad, vs30 [, enlem, boylam, kaynak]
+           (enlem/boylam varsa nokta çevresi 150 m, yoksa mahalle sınırı kullanılır)
+    → GeoDataFrame: ölçülen ve tahmin Vs30, TBDY sınıfları, oran, uyum
+    """
+    from rasterio.features import geometry_mask
+    if olcum is None:
+        satir = [{"ad": a, "vs30": float(np.median(v)), "profil": len(v), "aralik": f"{min(v):.0f}–{max(v):.0f}",
+                  "kaynak": k, "guven": gv} for a, v, k, gv in VS30_OLCUM_BATMAN]
+        o = pd.DataFrame(satir)
+    else:
+        o = olcum.copy() if isinstance(olcum, pd.DataFrame) else _tablo_oku(olcum, ["vs30", "enlem", "boylam"])
+        for c, v in (("profil", 1), ("aralik", ""), ("kaynak", "kullanıcı"), ("guven", "")):
+            if c not in o.columns:
+                o[c] = v
+    with _ctx.redirect_stdout(_io.StringIO()):
+        v, tr, crs, res = _vs30_raster(alan, yer, dist, olcek_m)
+    lat, lon = konum(yer)
+    kare = gpd.GeoSeries(gpd.points_from_xy([lon], [lat]), crs=4326).to_crs(crs).buffer(dist, cap_style=3).iloc[0]
+    sonuc = []
+    for _, r in o.iterrows():
+        if "enlem" in o.columns and pd.notna(r.get("enlem")) and pd.notna(r.get("boylam")):
+            geo = gpd.GeoSeries(gpd.points_from_xy([r["boylam"]], [r["enlem"]]), crs=4326).to_crs(3857).buffer(150).to_crs(4326).iloc[0]
+            tur = "nokta+150 m"
+        else:
+            geo, tur = _mahalle_alani(r["ad"], sehir)
+        kayit = {"ad": r["ad"], "olculen_vs30": round(float(r["vs30"]), 0), "olculen_sinif": _tbdy(float(r["vs30"])),
+                 "profil": r["profil"], "aralik": r["aralik"], "kaynak": r["kaynak"], "guven": r["guven"],
+                 "konum": tur, "tahmin_vs30": np.nan, "tahmin_sinif": "?", "geometry": geo}
+        if geo is not None:
+            gp = gpd.GeoSeries([geo], crs=4326).to_crs(crs).intersection(kare).iloc[0]
+            if not gp.is_empty:
+                mask = ~geometry_mask([gp], out_shape=v.shape, transform=tr)
+                if not mask.any():
+                    c = gp.centroid
+                    col, row = int((c.x - tr.c) / res), int((tr.f - c.y) / res)
+                    if 0 <= row < v.shape[0] and 0 <= col < v.shape[1]:
+                        mask[row, col] = True
+                if mask.any():
+                    t = float(np.nanmedian(v[mask]))
+                    kayit["tahmin_vs30"], kayit["tahmin_sinif"] = round(t, 0), _tbdy(t)
+            else:
+                kayit["konum"] = tur + " (alan dışı)"
+        sonuc.append(kayit)
+    g = gpd.GeoDataFrame(sonuc, geometry="geometry", crs=4326)
+    g["oran"] = (g["tahmin_vs30"] / g["olculen_vs30"]).round(2)
+    g["uyum"] = np.where(g["tahmin_vs30"].isna(), "kıyas yok",
+                         np.where(g["tahmin_sinif"] == g["olculen_sinif"], "aynı sınıf", "farklı sınıf"))
+    k = g[g["tahmin_vs30"].notna()]
+    print(f"Vs30 kıyası: {len(k)}/{len(g)} ölçüm alan içinde")
+    if len(k):
+        ayni = int((k["uyum"] == "aynı sınıf").sum())
+        orta = float(k["oran"].median())
+        dusuk = k[k["olculen_sinif"].isin(["ZC", "ZB", "ZA"]) & (k["tahmin_sinif"].isin(["ZD", "ZE"]))]
+        print(f"Sınıf uyumu {ayni}/{len(k)} · tahmin/ölçüm ortanca oranı {orta:.2f}"
+              + (" (tahmin düşük kalıyor)" if orta < 0.9 else " (tahmin yüksek)" if orta > 1.1 else ""))
+        if len(dusuk):
+            print("Ölçümde ZC olup tahminde ZD/ZE kalan:", ", ".join(dusuk["ad"]),
+                  "— düz kent yüzeyinde eğim yöntemi sıkı/kaya zemini ayırt edemez.")
+        yuksek = k[k["olculen_sinif"].isin(["ZD", "ZE"]) & (k["tahmin_sinif"].isin(["ZC", "ZB"]))]
+        if len(yuksek):
+            print("Ölçümde ZD/ZE olup tahminde ZC kalan:", ", ".join(yuksek["ad"]),
+                  "— eğimli yüzeyde yumuşak zemin: tahmin güvensiz yanda.")
+    bulunamayan = g.loc[g["konum"] == "bulunamadı", "ad"].tolist()
+    if bulunamayan:
+        print("Konumu bulunamayan:", ", ".join(bulunamayan), "— olcum tablosuna enlem/boylam ekleyin.")
+    print("⚠", VS30_KIYAS_NOT)
+    g.drop(columns="geometry").to_csv(f"{_ck(alan, 'tablo')}/{alan}_vs30_kiyas.csv", index=False, encoding="utf-8-sig")
+    g[g.geometry.notna()].to_file(f"{_ck(alan, 'qgis')}/{alan}_vs30_kiyas.geojson", driver="GeoJSON")
+    return g
+
+
+def vs30_kiyas_harita(alan, yer, dist, kiyas=None):
+    """Kıyas alanlarını ön zemin sınıfı haritası üstünde gösterir (kenar rengi: ölçülen sınıf)."""
+    kiyas = kiyas if kiyas is not None else vs30_kiyas(alan, yer, dist)
+    m = zemin_harita(alan, yer, dist)
+    for _, r in kiyas[kiyas.geometry.notna()].iterrows():
+        folium.GeoJson(r.geometry.__geo_interface__,
+                       style_function=lambda _, s=r["olculen_sinif"], u=r["uyum"]: {
+                           "color": TBDY_RENK.get(s, "#888"), "weight": 3, "fillOpacity": 0,
+                           "dashArray": None if u == "aynı sınıf" else "6 4"},
+                       tooltip=f"{r['ad']}: ölçülen {r['olculen_vs30']:.0f} ({r['olculen_sinif']}) · tahmin "
+                               f"{r['tahmin_vs30']} ({r['tahmin_sinif']}) · {r['kaynak']}").add_to(m)
+    return m
+
+
 
 # ================================================================ SONDAJ VERİSİ
 # Kullanıcının etüt raporlarından SPT verisi. TBDY 2018 Tablo 16.1: (N60)30 > 50 → ZC, 15–50 → ZD, < 15 → ZE.
 # (N60)30 = Σh_i / Σ(h_i / N60,i)  (üst 30 m, harmonik ortalama). ZA/ZB kaya sınıfları SPT ile belirlenmez (Vs gerekir).
 SONDAJ_SUTUN = ["kuyu", "enlem", "boylam", "derinlik_m", "N", "zemin", "yass_m", "CE", "CB", "CS", "CR"]
+SONDAJ_EK = ["IDI", "PI", "kil_yuzde", "gamma", "Vs"]      # sıvılaşma için isteğe bağlı
 SONDAJ_NOT = ("(N60)30 TBDY 2018 harmonik ortalamasıyla hesaplanır; 30 m'den sığ kuyularda son ölçüm 30 m'ye uzatılmış "
-              "kabul edilir. Düzeltme katsayısı verilmeyen ölçümlerde katsayı 1 alınır. Kaya sınıfları (ZA/ZB) ve ZF "
+              "kabul edilir. Verilmeyen CE 0,75 (güvenli tokmak), diğer düzeltme katsayıları 1 alınır. Kaya sınıfları (ZA/ZB) ve ZF "
               "SPT ile belirlenemez; sınıflama raporun kendi değerlendirmesinin yerine geçmez.")
 
 
@@ -1880,14 +2040,16 @@ def sondaj_sablon(alan):
         print("Şablon zaten var:", yol)
         return yol
     ornek = pd.DataFrame([
-        ["SK-1", 37.88120, 41.13510, 1.5, 12, "CL", 6.0, 1.0, 1.0, 1.2, 0.75],
-        ["SK-1", 37.88120, 41.13510, 3.0, 16, "CL", 6.0, 1.0, 1.0, 1.2, 0.85],
-        ["SK-1", 37.88120, 41.13510, 4.5, 12, "CL", 6.0, 1.0, 1.0, 1.2, 0.95],
-    ], columns=SONDAJ_SUTUN)
+        ["SK-1", 37.88120, 41.13510, 1.5, 12, "CL", 6.0, 1.0, 1.0, 1.2, 0.75, 62, 18, 30, 18.5, None],
+        ["SK-1", 37.88120, 41.13510, 3.0, 16, "CL", 6.0, 1.0, 1.0, 1.2, 0.85, 58, 16, 28, 18.5, None],
+        ["SK-1", 37.88120, 41.13510, 7.5, 9, "SM", 6.0, 1.0, 1.0, 1.2, 0.95, 18, None, None, 19.0, 190],
+    ], columns=SONDAJ_SUTUN + SONDAJ_EK)
     ornek.to_csv(yol, index=False, encoding="utf-8-sig")
     print("Şablon yazıldı:", yol)
     print("Her satır bir SPT deneyidir. N: arazideki ham darbe sayısı (son 30 cm). yass_m: kuyudaki yeraltı suyu derinliği.")
-    print("CE/CB/CS/CR: raporda varsa düzeltme katsayıları; yoksa boş bırakın (1 alınır). Örnek satırları silip kendi verinizi girin.")
+    print("CE/CB/CS/CR: raporda varsa düzeltme katsayıları; yoksa boş bırakın (CE 0,75, diğerleri 1 alınır). Örnek satırları silip kendi verinizi girin.")
+    print("Sıvılaşma için (isteğe bağlı): IDI ince dane %, PI, kil_yuzde (<2 µm), gamma doğal birim hacim ağırlık kN/m³, "
+          "Vs kayma dalgası hızı m/s (MASW/kuyu içi). Zemin sütununa USCS kodu (SM, SP, ML, CL…) yazın.")
     return yol
 
 
@@ -1922,7 +2084,11 @@ def sondaj(alan, yer=None, dist=None, yol=None, grafik=True):
     if eksik:
         raise ValueError(f"Eksik sütun: {eksik}. Beklenen: {SONDAJ_SUTUN}")
     for c in ["CE", "CB", "CS", "CR"]:
-        t[c] = pd.to_numeric(t[c], errors="coerce").fillna(1.0) if c in t.columns else 1.0
+        t[c] = pd.to_numeric(t[c], errors="coerce") if c in t.columns else np.nan
+    ce_yok = int(t["CE"].isna().sum())
+    t["CE"] = t["CE"].fillna(0.75)                      # güvenli tokmak; sıvılaşma modülüyle aynı kabul
+    for c in ["CB", "CS", "CR"]:
+        t[c] = t[c].fillna(1.0)
     t["N"] = pd.to_numeric(t["N"], errors="coerce")
     t = t.dropna(subset=["N", "derinlik_m"])
     t["N60"] = (t["N"] * t["CE"] * t["CB"] * t["CS"] * t["CR"]).round(1)
@@ -1951,6 +2117,8 @@ def sondaj(alan, yer=None, dist=None, yol=None, grafik=True):
         except Exception as ex:
             print("Vs30 karşılaştırması yapılamadı:", type(ex).__name__)
     print(f"{len(k)} kuyu, {len(t)} SPT deneyi | {SONDAJ_NOT}")
+    if ce_yok:
+        print(f"⚠ {ce_yok} deneyde CE verilmedi: 0,75 alındı (güvenli tokmak, güvenli yanda). Raporunuzdaki enerji oranını girin.")
     if k["sinira_yakin"].any():
         print("⚠ Sınıf sınırına ±%10 yakın kuyular:", ", ".join(k.loc[k["sinira_yakin"], "kuyu"].astype(str)),
               "— sınıf Vs ölçümü (MASW, kuyu içi sismik) ile doğrulanmalı.")
@@ -2014,6 +2182,389 @@ def sondaj_harita(alan, yer, dist, kuyular=None):
         folium.CircleMarker((r.geometry.y, r.geometry.x), radius=7, color="#1a1a1a", weight=1.5,
                             fill=True, fill_color=renk.get(r["tbdy_spt"], "#888"), fill_opacity=1,
                             tooltip=f"{r['kuyu']}: (N60)30={r['N60_30']} → {r['tbdy_spt']} | YASS {r['yass_m']} m").add_to(m)
+    return m
+
+
+
+# ================================================================ SIVILAŞMA (ÖA-1.1)
+# Yöntem: TBDY 2018 Madde 16.6 (eleme, güvenlik koşulu τR/τdeprem ≥ 1,10) ve Ek 16B (SPT, basitleştirilmiş yöntem).
+# Vs yöntemi: Andrus ve Stokoe (2000), J. Geotech. Geoenviron. Eng. 126(11):1015–1025 — TBDY 16.6.8'in izin verdiği
+# "genel kabul gören" yöntem; deprem yükü SPT ile aynı (amax = 0,4·SDS, rd TBDY 16B.6).
+# Kuyu göstergesi: sıvılaşma potansiyeli indeksi LPI, Iwasaki ve diğ. (1982) — TBDY'de yok, haritalama göstergesidir.
+# Andrus–Stokoe eğrisi pekişmemiş Holosen zeminler içindir; yaşlı/çimentolu zeminlerde direnci düşük gösterir.
+# Kıyas vakası: E. Alpaslan (2025), YL tezi, Batman Üniv. — Batman kent merkezi alüvyonu, 4 sondaj (testler/kiyas_alpaslan2025.py).
+SIVI_KAYNAK = "TBDY 2018 Madde 16.6 ve Ek 16B (SPT); Andrus ve Stokoe (2000) (Vs); LPI: Iwasaki ve diğ. (1982)"
+SIVI_NOT = ("Sıvılaşma değerlendirmesi deney noktalarındaki tetiklenme kontrolüdür; her deney komşu deneylere kadar olan "
+            "aralığı temsil eder. Sıvılaşma sonrası oturma, yanal yayılma ve taşıma gücü kaybı (TBDY 16.6.7, 16.6.9) "
+            "hesaplanmaz. SDS AFAD TDTH'den, tasarım depremi büyüklüğü bölge sismisitesinden alınır. Sonuç etüt "
+            "raporunun yerine geçmez.")
+LPI_SINIF = [(0, 0, "çok düşük"), (0, 5, "düşük"), (5, 15, "yüksek"), (15, 1e9, "çok yüksek")]
+_SIVI_OLASI = ("SW", "SP", "SM", "SC", "ML")          # TBDY 16.6.4: kum, çakıllı kum, siltli killi kum, plastik olmayan silt
+_SIVI_DISI = ("CL", "CH", "MH", "OL", "OH", "PT")
+
+
+def _cr_tbdy(z):
+    """TBDY Tablo 16B.1 tij boyu katsayısı; tij boyu ≈ deney derinliği kabulüyle."""
+    return 0.75 if z <= 4 else 0.85 if z <= 6 else 0.95 if z <= 10 else 1.0
+
+
+def _rd_tbdy(z):
+    """TBDY Denk. 16B.6 gerilme azaltma katsayısı."""
+    if z <= 9.15:
+        return 1.0 - 0.00765 * z
+    if z <= 23:
+        return 1.174 - 0.0267 * z
+    if z <= 30:
+        return 0.744 - 0.008 * z
+    return 0.50
+
+
+def _alfa_beta(idi):
+    """TBDY Denk. 16B.3b ince dane düzeltmesi; IDI bilinmiyorsa temiz kum (α=0, β=1) — güvenli yanda."""
+    if idi is None or np.isnan(idi) or idi <= 5:
+        return 0.0, 1.0
+    if idi < 35:
+        return math.exp(1.76 - 190.0 / idi ** 2), 0.99 + idi ** 1.5 / 1000.0
+    return 5.0, 1.2
+
+
+def _crr_spt(n):
+    """TBDY Denk. 16B.4b; N1,60f ≥ 30 sıkı zemin, eğri tanımsız → NaN (sıvılaşmaz)."""
+    if np.isnan(n) or n >= 30:
+        return np.nan
+    return 1.0 / (34.0 - n) + n / 135.0 + 50.0 / (10.0 * n + 45.0) ** 2 - 1.0 / 200.0
+
+
+def _cm(mw):
+    """TBDY Denk. 16B.4c deprem büyüklüğü düzeltmesi (Mw = 7,5 → ≈1,0)."""
+    return 10 ** 2.24 / mw ** 2.56
+
+
+def _vs1_yildiz(idi):
+    """Andrus ve Stokoe (2000) sınır Vs1*: IDI ≤ 5 → 215; 5–35 doğrusal; ≥ 35 → 200 m/s."""
+    if idi is None or np.isnan(idi) or idi <= 5:
+        return 215.0
+    return 215.0 - 0.5 * (idi - 5) if idi < 35 else 200.0
+
+
+def _crr_vs(vs1, idi):
+    """Andrus ve Stokoe (2000) CRR7,5 (a=0,022, b=2,8); Vs1 ≥ Vs1* → NaN (sıvılaşmaz)."""
+    y = _vs1_yildiz(idi)
+    if np.isnan(vs1) or vs1 >= y:
+        return np.nan
+    return 0.022 * (vs1 / 100.0) ** 2 + 2.8 * (1.0 / (y - vs1) - 1.0 / y)
+
+
+def _temsil_araliklari(z):
+    """Sıralı deney derinliklerinin temsil ettiği aralıklar (komşu deneye yarı mesafe)."""
+    z = np.asarray(z, float)
+    if len(z) == 1:
+        return np.array([z[0] - 0.75]), np.array([z[0] + 0.75])
+    orta = (z[:-1] + z[1:]) / 2
+    ust = np.concatenate([[z[0] - (orta[0] - z[0])], orta])
+    alt = np.concatenate([orta, [z[-1] + (z[-1] - orta[-1])]])
+    return np.clip(ust, 0, None), alt
+
+
+def _gerilmeler(z, yass, gam, gam_d):
+    """σvo ve σ'vo (kPa): katman katman birim hacim ağırlık; YASS altında doygun birim hacim ağırlık."""
+    ust, alt = _temsil_araliklari(z)
+    ust = ust.copy()
+    ust[0] = 0.0                                   # ilk deneyin birim hacim ağırlığı yüzeye kadar geçerli
+    alt[-1] = np.inf
+    sig, sig_e = [], []
+    for zi in z:
+        s = 0.0
+        for a, b, g, gd in zip(ust, alt, gam, gam_d):
+            p = max(0.0, min(b, zi) - a)
+            if p <= 0:
+                continue
+            kuru = max(0.0, min(min(b, zi), yass) - a) if not np.isnan(yass) else p
+            s += g * kuru + gd * (p - kuru)
+        u = 9.81 * max(0.0, zi - yass) if not np.isnan(yass) else 0.0
+        sig.append(s)
+        sig_e.append(s - u)
+    return np.array(sig), np.array(sig_e)
+
+
+def _sivi_eleme(z, yass, zemin, pi, kil, idi, n160, dts):
+    """TBDY 16.6 eleme sırası → (değerlendirilir mi, gerekçe)."""
+    if np.isnan(yass) or z <= yass:
+        return False, "YASS üstü / su yok (16.6.2)"
+    if z > 20:
+        return False, "20 m altı (16.6.2)"
+    if not np.isnan(pi) and pi >= 12:
+        return False, f"PI={pi:.0f} ≥ 12 (16.6.2)"
+    kod = str(zemin or "").upper().replace(" ", "")
+    if kod and kod not in ("NAN", "?") and np.isnan(pi):
+        if kod.startswith(_SIVI_DISI) and not kod.startswith("CL-ML"):
+            return False, f"{kod}: kil/plastik zemin (16.6.4)"
+    if not np.isnan(n160) and n160 >= 30:
+        return False, f"N1,60={n160:.1f} ≥ 30 (16.6.5)"
+    if dts == 4:
+        if not np.isnan(kil) and not np.isnan(pi) and kil > 20 and pi > 10:
+            return False, "DTS=4: kil > %20 ve PI > 10 (16.6.6a)"
+        if not np.isnan(idi) and not np.isnan(n160) and idi > 35 and n160 > 20:
+            return False, "DTS=4: IDI > %35 ve N1,60 > 20 (16.6.6b)"
+    gerekce = "değerlendirilir"
+    if kod.startswith("G"):
+        gerekce += " (çakıl: SPT tabanlı yöntem sınırlı)"
+    elif not kod or kod in ("NAN", "?"):
+        gerekce += " (zemin tanımı yok)"
+    elif not kod.startswith(_SIVI_OLASI) and not kod.startswith("CL-ML"):
+        gerekce += f" ({kod}: TBDY 16.6.4 listesinde değil, kontrol edin)"
+    return True, gerekce
+
+
+def _lpi_sinif(v):
+    if np.isnan(v):
+        return "?"
+    if v == 0:
+        return "çok düşük"
+    for a, b, ad in LPI_SINIF[1:]:
+        if a < v <= b:
+            return ad
+    return "?"
+
+
+def sivilasma(alan=None, SDS=None, Mw=7.5, veri=None, yass_m=None, gamma=18.5, gamma_doygun=None,
+              dts=None, pga_g=None, vs_profil=None, grafik=True):
+    """Zemin sıvılaşması tetiklenme değerlendirmesi — TBDY 2018 16.6 ve Ek 16B (SPT) + Andrus ve Stokoe (Vs).
+
+    alan: veri/<alan>/<alan>_sondaj.csv okunur (sondaj şablonu + isteğe bağlı IDI, PI, kil_yuzde, gamma, Vs)
+    veri: alan yerine DataFrame ya da CSV/Excel yolu
+    SDS: kısa periyot tasarım spektral ivme katsayısı (AFAD TDTH, DD-2) — zorunlu
+    Mw: tasarım depremi moment büyüklüğü (varsayılan 7,5: CM ≈ 1, güvenli yanda)
+    yass_m: CSV'de yass_m yoksa kullanılacak yeraltı suyu derinliği
+    gamma / gamma_doygun: birim hacim ağırlık kN/m³ (satırda gamma varsa o kullanılır; doygun verilmezse gamma)
+    dts: Deprem Tasarım Sınıfı (4 ise 16.6.6 muafiyetleri uygulanır)
+    pga_g: amax'ı elle vermek için (varsayılan TBDY: 0,4·SDS)
+    vs_profil: MASW profili [(üst_m, alt_m, Vs), ...] — satırda Vs yoksa derinliğe göre atanır
+    → (deneyler, kuyular) DataFrame'leri; alan verilirse tablo/ klasörüne CSV ve FS–derinlik grafiği yazılır.
+    """
+    if SDS is None:
+        raise ValueError("SDS gerekli: AFAD TDTH (tdth.afad.gov.tr) → koordinat, DD-2, zemin sınıfı → SDS. "
+                         "Örnek: ka.sivilasma('batman', SDS=0.485, Mw=7.5)")
+    if veri is None:
+        if alan is None:
+            raise ValueError("alan ya da veri verin.")
+        veri = f"{VERI}/{alan}/{alan}_sondaj.csv"
+        if not os.path.exists(veri):
+            raise FileNotFoundError(f"Sondaj dosyası yok: {veri} — önce ka.sondaj_sablon('{alan}').")
+    sayisal = ["derinlik_m", "N", "yass_m", "CE", "CB", "CS", "CR", "IDI", "PI", "kil_yuzde", "gamma", "Vs",
+               "enlem", "boylam"]
+    t = veri.copy() if isinstance(veri, pd.DataFrame) else _tablo_oku(veri, sayisal)
+    for c in sayisal:
+        t[c] = pd.to_numeric(t[c], errors="coerce") if c in t.columns else np.nan
+    if "kuyu" not in t.columns:
+        t["kuyu"] = "K-1"
+    if "zemin" not in t.columns:
+        t["zemin"] = None
+    t = t.dropna(subset=["derinlik_m"]).reset_index(drop=True)
+    if yass_m is not None:
+        t["yass_m"] = t["yass_m"].fillna(yass_m)
+    uyarilar = []
+    if t["CE"].isna().any():
+        uyarilar.append("CE verilmeyen deneylerde 0,75 alındı (güvenli tokmak; TBDY aralığı 0,60–1,17).")
+    t["CE"] = t["CE"].fillna(0.75)
+    t["CB"] = t["CB"].fillna(1.0)
+    t["CS"] = t["CS"].fillna(1.0)
+    if t["CR"].isna().any():
+        uyarilar.append("CR verilmeyen deneylerde TBDY Tablo 16B.1'den tij boyu ≈ derinlik kabulüyle alındı.")
+    t["CR"] = [c if not np.isnan(c) else _cr_tbdy(z) for c, z in zip(t["CR"], t["derinlik_m"])]
+    if t["IDI"].isna().any():
+        uyarilar.append("İnce dane oranı (IDI) olmayan deneylerde düzeltme yapılmadı (temiz kum kabulü, güvenli yanda).")
+    if vs_profil is not None:
+        for i, z in t["derinlik_m"].items():
+            if np.isnan(t.at[i, "Vs"]):
+                for a, b, v in vs_profil:
+                    if a <= z < b:
+                        t.at[i, "Vs"] = v
+    amax = pga_g if pga_g is not None else 0.4 * SDS
+    cm = _cm(Mw)
+
+    parcalar = []
+    for kuyu, d in t.groupby("kuyu", sort=False):
+        d = d.sort_values("derinlik_m").copy()
+        z = d["derinlik_m"].to_numpy(float)
+        yass = float(d["yass_m"].min()) if d["yass_m"].notna().any() else np.nan
+        gam = d["gamma"].fillna(gamma).to_numpy(float)
+        gam_d = np.full_like(gam, np.nan) if gamma_doygun is None else np.full_like(gam, gamma_doygun)
+        gam_d = np.where(np.isnan(gam_d), gam, gam_d)
+        s, se = _gerilmeler(z, yass, gam, gam_d)
+        d["yass_m"] = yass
+        d["sigma_vo"], d["sigma_vo_e"] = s.round(2), se.round(2)
+        cn = np.minimum(9.78 * np.sqrt(1.0 / np.maximum(se, 1e-6)), 1.70)
+        d["CN"] = cn.round(3)
+        d["N1_60"] = (d["N"] * cn * d["CR"] * d["CS"] * d["CB"] * d["CE"]).round(2)
+        ab = [_alfa_beta(v) for v in d["IDI"]]
+        d["alfa"], d["beta"] = [round(a, 3) for a, _ in ab], [round(b, 3) for _, b in ab]
+        d["N1_60f"] = (d["alfa"] + d["beta"] * d["N1_60"]).round(2)
+        d["rd"] = [round(_rd_tbdy(v), 3) for v in z]
+        d["tau_deprem"] = (0.65 * d["sigma_vo"] * amax * d["rd"]).round(2)
+        ust, alt = _temsil_araliklari(z)
+        d["ust_m"], d["alt_m"] = ust.round(2), alt.round(2)
+        elm = [_sivi_eleme(zz, yass, zm, pi, kl, idi, n, dts) for zz, zm, pi, kl, idi, n in
+               zip(z, d["zemin"], d["PI"], d["kil_yuzde"], d["IDI"], d["N1_60"])]
+        d["degerlendirme"] = [e[1] for e in elm]
+        ok = np.array([e[0] for e in elm])
+        crr = np.array([_crr_spt(v) if o else np.nan for v, o in zip(d["N1_60f"], ok)])
+        d["CRR75"] = np.round(crr, 4)
+        d["CM"] = round(cm, 3)
+        d["tau_R"] = np.round(crr * cm * d["sigma_vo_e"], 2)
+        fs = d["tau_R"] / d["tau_deprem"]
+        d["FS"] = fs.round(2)
+        d["sonuc"] = np.where(~ok, "gerekmez", np.where(np.isnan(crr), "sıvılaşmaz (N1,60f ≥ 30)",
+                              np.where(fs < 1.10, "sıvılaşma bekleniyor", "yeterli")))
+        if d["Vs"].notna().any():
+            pa = 100.0
+            d["Vs1"] = (d["Vs"] * (pa / np.maximum(d["sigma_vo_e"], 1e-6)) ** 0.25).round(1)
+            d["Vs1_yildiz"] = [round(_vs1_yildiz(v), 2) for v in d["IDI"]]
+            crr_v = np.array([_crr_vs(v, i) if o and not np.isnan(v) else np.nan
+                              for v, i, o in zip(d["Vs1"], d["IDI"], ok)])
+            d["CRR75_vs"] = np.round(crr_v, 4)
+            d["FS_vs"] = np.round(crr_v * cm * d["sigma_vo_e"] / d["tau_deprem"], 2)
+            d["sonuc_vs"] = np.where(~ok | d["Vs"].isna(), "gerekmez/veri yok",
+                                     np.where(np.isnan(crr_v), "sıvılaşmaz (Vs1 ≥ Vs1*)",
+                                              np.where(d["FS_vs"] < 1.10, "sıvılaşma bekleniyor", "yeterli")))
+        parcalar.append(d)
+    dn = pd.concat(parcalar)
+
+    kuyular = []
+    for kuyu, d in dn.groupby("kuyu", sort=False):
+        a = d[d["sonuc"] != "gerekmez"]
+        sv = d[d["sonuc"] == "sıvılaşma bekleniyor"]
+        lpi = 0.0
+        for _, r in d.iterrows():
+            if r["sonuc"] != "sıvılaşma bekleniyor" or r["FS"] >= 1.0:
+                continue
+            ust_ = max(r["ust_m"], r["yass_m"]) if not np.isnan(r["yass_m"]) else r["ust_m"]
+            alt_ = min(r["alt_m"], 20.0)
+            if alt_ > ust_:
+                lpi += (1 - r["FS"]) * (10 * (alt_ - ust_) - 0.25 * (alt_ ** 2 - ust_ ** 2))
+        kal = float(sum(min(r["alt_m"], 20) - max(r["ust_m"], r["yass_m"]) for _, r in sv.iterrows()
+                        if min(r["alt_m"], 20) > max(r["ust_m"], r["yass_m"])))
+        ks = {"kuyu": kuyu, "enlem": d["enlem"].iloc[0], "boylam": d["boylam"].iloc[0],
+              "yass_m": d["yass_m"].iloc[0], "deney": len(d), "degerlendirilen": len(a),
+              "FS_min": a["FS"].min() if len(a) else np.nan,
+              "FS_min_derinlik_m": a.loc[a["FS"].idxmin(), "derinlik_m"] if len(a) and a["FS"].notna().any() else np.nan,
+              "sivilasan_kalinlik_m": round(kal, 2), "LPI": round(lpi, 2), "LPI_sinifi": _lpi_sinif(round(lpi, 2))}
+        if "FS_vs" in d.columns:
+            ks["FS_vs_min"] = d["FS_vs"].min()
+        ks["sonuc"] = ("sıvılaşma bekleniyor — ÖA-1.1 ön göstergesi" if len(sv)
+                       else "değerlendirilen deneylerde güvenlik koşulu sağlanıyor" if len(a)
+                       else "değerlendirme gerektiren deney yok")
+        kuyular.append(ks)
+    ko = pd.DataFrame(kuyular)
+
+    print(f"Sıvılaşma (TBDY 2018 Ek 16B): {len(ko)} kuyu, {len(dn)} deney | SDS={SDS}, amax={amax:.3f} g"
+          f"{' (elle)' if pga_g is not None else ' (0,4·SDS)'}, Mw={Mw} → CM={cm:.2f}")
+    for u in uyarilar:
+        print("⚠", u)
+    if "FS_vs" in dn.columns:
+        iki = dn[dn["FS"].notna() & dn["FS_vs"].notna()]
+        farkli = iki[(iki["FS"] < 1.10) != (iki["FS_vs"] < 1.10)]
+        if len(farkli):
+            print(f"⚠ SPT ve Vs kararları {len(farkli)}/{len(iki)} deneyde farklı. TBDY Ek 16B (SPT) esastır; Vs yöntemi "
+                  "Vs1, Vs1* sınırına yaklaştıkça çok duyarlıdır ve MASW katman ortalaması deney noktasını temsil etmeyebilir.")
+    n_sv = int((ko["sonuc"].str.startswith("sıvılaşma")).sum())
+    print(f"Sıvılaşma beklenen kuyu: {n_sv}/{len(ko)}" + (f" (en düşük FS {ko['FS_min'].min():.2f})" if ko["FS_min"].notna().any() else ""))
+    print("Not:", SIVI_NOT)
+    print("Kaynak:", SIVI_KAYNAK)
+    if alan is not None:
+        dn.to_csv(f"{_ck(alan, 'tablo')}/{alan}_sivilasma_deneyler.csv", index=False, encoding="utf-8-sig")
+        ko.to_csv(f"{_ck(alan, 'tablo')}/{alan}_sivilasma_kuyular.csv", index=False, encoding="utf-8-sig")
+        if grafik:
+            _sivi_grafik(alan, dn, ko)
+    return dn, ko
+
+
+def _sivi_grafik(alan, dn, ko, onizleme=True):
+    """Kuyu başına FS–derinlik profili (1,10 sınırı, YASS, 20 m sınırı)."""
+    kuyular = list(ko["kuyu"])
+    n = len(kuyular)
+    fig = Figure(figsize=(2.3 * n + 0.8, 5.2), facecolor="white")
+    zmax = max(20.5, float(dn["derinlik_m"].max()) + 1.0)
+    for i, ku in enumerate(kuyular):
+        ax = fig.add_axes([0.08 + i * (0.9 / n), 0.14, 0.9 / n - 0.03, 0.76])
+        d = dn[dn["kuyu"] == ku].sort_values("derinlik_m")
+        a = d[d["FS"].notna()]
+        for _, r in a[a["FS"] < 1.10].iterrows():
+            u = max(r["ust_m"], r["yass_m"]) if pd.notna(r["yass_m"]) else r["ust_m"]
+            if min(r["alt_m"], 20) > u:
+                ax.axhspan(u, min(r["alt_m"], 20), color="#d7263d", alpha=0.08, lw=0)
+        renk = ["#d7263d" if v < 1.10 else "#1a1a1a" for v in a["FS"]]
+        ax.plot(a["FS"].clip(upper=2.5), a["derinlik_m"], color="#999", lw=0.7)
+        ax.scatter(a["FS"].clip(upper=2.5), a["derinlik_m"], c=renk, s=14, zorder=3)
+        if "FS_vs" in d.columns:
+            b = d[d["FS_vs"].notna()]
+            ax.scatter(b["FS_vs"].clip(upper=2.5), b["derinlik_m"], marker="^", facecolors="none",
+                       edgecolors="#3182ce", s=16, zorder=3, label="Vs")
+        g = d[d["FS"].isna()]
+        ax.scatter([2.4] * len(g), g["derinlik_m"], marker="x", color="#aaa", s=14, lw=0.8)
+        ax.axvline(1.10, color="#d7263d", lw=0.7, ls="--")
+        ax.text(1.12, zmax - 0.3, "FS = 1,10", fontsize=5.5, color="#d7263d", ha="left", va="bottom")
+        y = d["yass_m"].iloc[0]
+        if pd.notna(y):
+            ax.axhline(y, color="#3182ce", lw=0.8)
+            ax.text(2.45, y, "YASS ", fontsize=6, color="#3182ce", va="bottom", ha="right")
+        ax.axhline(20, color="#888", lw=0.5, ls=":")
+        r = ko[ko["kuyu"] == ku].iloc[0]
+        fsm = f"{r['FS_min']:.2f}" if pd.notna(r["FS_min"]) else "–"
+        ax.set_title(f"{ku}\nFSmin={fsm} · LPI={r['LPI']:.1f} ({r['LPI_sinifi']})", fontsize=8)
+        ax.set_ylim(zmax, 0)
+        ax.set_xlim(0, 2.5)
+        ax.set_xlabel("FS = τR / τdeprem", fontsize=7)
+        if i == 0:
+            ax.set_ylabel("Derinlik (m)", fontsize=7)
+        ax.tick_params(labelsize=6)
+        ax.grid(True, lw=0.3, color="#ddd")
+    from matplotlib.lines import Line2D
+    isaret = [Line2D([], [], marker="o", ls="", color="#d7263d", ms=4, label="SPT FS < 1,10"),
+              Line2D([], [], marker="o", ls="", color="#1a1a1a", ms=4, label="SPT FS ≥ 1,10"),
+              Line2D([], [], marker="x", ls="", color="#aaa", ms=4, label="değerlendirme gerekmez (16.6)")]
+    if "FS_vs" in dn.columns:
+        isaret.insert(2, Line2D([], [], marker="^", ls="", mfc="none", mec="#3182ce", ms=4, label="Vs (Andrus–Stokoe)"))
+    fig.legend(handles=isaret, loc="lower center", ncol=len(isaret), fontsize=6.5, frameon=False)
+    ad = f"{_ck(alan, 'tablo')}/{alan}_sivilasma_profil"
+    fig.savefig(ad + ".svg")
+    fig.savefig(ad + ".png", dpi=200)
+    print("Sıvılaşma profili:", ad + ".svg | .png")
+    if onizleme:
+        try:
+            from IPython.display import Image, display
+            display(Image(ad + ".png", width=min(900, 210 * n + 100)))
+        except Exception:
+            pass
+
+
+def sivilasma_ornek():
+    """Kıyas vakasının girdileri: E. Alpaslan (2025), Batman kent merkezi alüvyonu, SK-1…SK-4, siltli kum (SM).
+
+    Tezdeki kabuller: SDS = 0,485, Mw = 6,5 ve 7,5, γ = 18,3 kN/m³, CE = 0,75; Vs: MASW-1.
+    Kullanım: ka.sivilasma("ornek", veri=ka.sivilasma_ornek(), SDS=0.485, Mw=6.5, gamma=18.3)
+    """
+    veri = {"SK-1": (5, [(6.5, 9, 7.1, 180), (8.0, 13, 8.3, 182), (9.5, 12, 6.4, 194), (11.0, 11, 5.2, 185)]),
+            "SK-2": (3, [(6.5, 12, 6.1, 186), (8.0, 17, 7.3, 192), (9.5, 10, 5.7, 190), (11.0, 11, 5.6, 184)]),
+            "SK-3": (5, [(6.5, 10, 7.6, 185), (8.0, 11, 6.1, 190), (9.5, 12, 5.8, 189), (11.0, 10, 7.2, 182)]),
+            "SK-4": (3, [(6.5, 10, 7.8, 191), (8.0, 12, 6.5, 186), (9.5, 13, 5.2, 183), (11.0, 16, 6.7, 193)])}
+    return pd.DataFrame([{"kuyu": k, "derinlik_m": z, "N": n, "zemin": "SM", "IDI": idi, "Vs": vs, "CE": 0.75,
+                          "yass_m": y} for k, (y, s) in veri.items() for z, n, idi, vs in s])
+
+
+LPI_RENK = {"çok düşük": "#9cc4a2", "düşük": "#f0c66e", "yüksek": "#d9603b", "çok yüksek": "#8b1e2d", "?": "#888"}
+
+
+def sivilasma_harita(alan, yer, dist, SDS, Mw=7.5, kuyular=None, **k):
+    """Kuyuları LPI sınıfına göre TBDY ön zemin sınıfı haritası üstünde gösterir."""
+    if kuyular is None:
+        _, kuyular = sivilasma(alan, SDS=SDS, Mw=Mw, grafik=False, **k)
+    m = zemin_harita(alan, yer, dist)
+    for _, r in kuyular.dropna(subset=["enlem", "boylam"]).iterrows():
+        folium.CircleMarker((r["enlem"], r["boylam"]), radius=8, color="#1a1a1a", weight=1.5, fill=True,
+                            fill_color=LPI_RENK.get(r["LPI_sinifi"], "#888"), fill_opacity=1,
+                            tooltip=f"{r['kuyu']}: FSmin={r['FS_min']} | LPI={r['LPI']} ({r['LPI_sinifi']}) | "
+                                    f"{r['sonuc']}").add_to(m)
     return m
 
 

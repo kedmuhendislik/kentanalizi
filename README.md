@@ -42,7 +42,7 @@ ka.harita(ALAN, YER, R)
 
 | Fonksiyon | İş |
 |---|---|
-| `rapor(alan, yer, dist)` | **Tüm analizler tek HTML raporda** |
+| `rapor(alan, yer, dist, SDS=None, vs30_olcum=False)` | **Tüm analizler tek HTML raporda** (SDS verilirse sıvılaşma bölümü) |
 | `ozet(alan, yer, dist)` | Ölçüm tablosu ve uyarılar |
 | `harita(alan, yer, dist)` | Etkileşimli harita |
 | `disa_aktar(alan, yer, dist)` | QGIS GeoPackage |
@@ -55,9 +55,13 @@ ka.harita(ALAN, YER, R)
 | `topografya(alan, yer, dist)` | Yükseklik, eğim istatistikleri ve eğim sınıfları |
 | `vs30(alan, yer, dist)` | Vs30 tahmini ve TBDY 2018 ön zemin sınıfı (ZA–ZE) |
 | `zemin_harita(alan, yer, dist)` | Ön zemin sınıfı haritası |
+| `vs30_kiyas(alan, yer, dist, olcum)` | Vs30 tahminini yayımlanmış MASW ölçümleriyle kıyaslar (Batman: 14 mahalle hazır) |
 | `sondaj_sablon(alan)` | Doldurulacak sondaj tablosu (Drive'a CSV) |
 | `sondaj(alan, yer, dist)` | SPT → (N60)30, TBDY sınıfı, YASS, Vs30 tahminiyle karşılaştırma, profil grafiği |
 | `sondaj_harita(alan, yer, dist)` | Kuyular zemin sınıfı haritası üstünde |
+| `sivilasma(alan, SDS, Mw)` | **Sıvılaşma** — TBDY 2018 16.6 eleme + Ek 16B (SPT) + Andrus–Stokoe (Vs): deney başına FS, kuyu başına FSmin, sıvılaşabilir kalınlık, LPI, FS–derinlik grafiği |
+| `sivilasma_harita(alan, yer, dist, SDS)` | Kuyular LPI sınıfına göre harita üstünde |
+| `sivilasma_ornek()` | Kıyas vakasının girdileri (Alpaslan 2025, Batman kent merkezi) |
 | `lab_sablon(alan)` / `sisme(veri)` | Kil şişme potansiyeli: 7 sınıflama + 5 ampirik bağıntı + uzlaşı (Tutuş ve diğ. 2021) |
 | `obruk_sablon(alan)` / `obruk(...)` / `obruk_harita(...)` | Çökme inceleme önceliği (bilinen noktalar + KB doğrultulu koridor + su yakınlığı) |
 | `adaylar(alan, yer, dist, esik, su_m, yapi_m)` | Geoteknik inceleme adayı bölgeler (eğimli + su yapısına ve yapılaşmaya yakın) |
@@ -85,12 +89,13 @@ ka.poster(ALAN, YER, 1500, tema="nolli", format="kare")
 
 `yer`: `(enlem, boylam)` ya da `"Hasankeyf, Batman"` gibi yer adı. `dist`: merkezden metre; çalışma alanı kenarı `2×dist` olan karedir.
 
-## Test
+## Test ve doğrulama
 
 ```
-python testler/uctan_uca.py
+python testler/uctan_uca.py            # sahte kent verisiyle tüm fonksiyonlar (ağ gerekmez)
+python testler/kiyas_alpaslan2025.py   # sıvılaşma modülü ↔ yayımlanmış Batman vakası
 ```
-Ağ gerektirmeyen, sahte kent verisiyle tüm fonksiyonları çalıştıran uçtan uca test.
+Her mühendislik modülü yöntem + yayımlanmış kıyas vakası + sınır etiketiyle gelir. Kayıtlar: [KIYAS.md](KIYAS.md).
 
 ## Drive klasör düzeni
 
@@ -107,6 +112,7 @@ kentanalizi/
 
 - Jeolojik bağlam bölge ölçeğidir (Macrostrat 1/1M–1/5M, NASA 1 km); ayrıntı için MTA 1/25.000 verisi gerekir.
 - Vs30 ve zemin sınıfı topoğrafik eğimden türetilmiş birinci derece tahmindir; TBDY 2018 kapsamında zemin sınıfı yerinde ölçümle belirlenir.
+- Sıvılaşma deney noktalarında tetiklenme kontrolüdür; sıvılaşma sonrası oturma ve yanal yayılma hesaplanmaz. SDS AFAD TDTH'den alınır.
 - Yükseklik modeli 30 m çözünürlüklüdür: bölge ve mahalle ölçeği içindir; parsel/proje hesabında halihazır harita veya yerinde ölçüm gerekir.
 
 - Veri OSM'nin doluluğu kadar doğrudur; eksik katmanlar uyarı olarak raporlanır.

@@ -85,9 +85,73 @@ os.makedirs(f"{ka.VERI}/test2", exist_ok=True)
 for f in glob.glob(f"{ka.VERI}/{A}/*"):
     shutil.copy(f, f"{ka.VERI}/test2/" + os.path.basename(f).replace(f"{A}_", "test2_", 1))
 
-pd_rows = [["SK-1", Y[0], Y[1], d, n, "CL", 6.0, 1, 1, 1.2, 1] for d, n in zip([1.5, 3, 4.5, 6, 9, 12], [12, 16, 12, 9, 19, 21])]
+pd_rows = [["SK-1", Y[0], Y[1], d, n, "CL", 6.0, 1, 1, 1.2, 1, None, 18, 30, 18.5, None]
+           for d, n in zip([1.5, 3, 4.5, 6, 9, 12], [12, 16, 12, 9, 19, 21])]
+# SK-2: YASS 2 m, gevşek siltli kum (sıvılaşma beklenir), 13,5 m'de sıkı kum (N1,60 ≥ 30), 22 m (20 m altı), Vs verili
+pd_rows += [["SK-2", Y[0] + 0.003, Y[1] - 0.002, d, n, z, 2.0, 0.75, 1, 1, None, idi, None, None, 19.0, vs]
+            for d, n, z, idi, vs in [(1.5, 6, "SM", 12, 160), (3, 7, "SM", 12, 140), (4.5, 8, "SP-SM", 8, 170),
+                                    (6, 10, "SM", 15, 180), (7.5, 30, "SC", 40, 230), (9, 9, "ML", 60, 185),
+                                    (13.5, 60, "SP", 3, 280), (22, 12, "SM", 10, 200)]]
 import pandas as pd
-pd.DataFrame(pd_rows, columns=ka.SONDAJ_SUTUN).to_csv(f"{ka.VERI}/{A}/{A}_sondaj.csv", index=False)
+pd.DataFrame(pd_rows, columns=ka.SONDAJ_SUTUN + ka.SONDAJ_EK).to_csv(f"{ka.VERI}/{A}/{A}_sondaj.csv", index=False)
+
+
+def _sivi_denetle():
+    d, k = ka.sivilasma(A, SDS=0.485, Mw=7.5)
+    s1 = d[d["kuyu"] == "SK-1"]
+    assert (s1["sonuc"] == "gerekmez").all(), "CL/PI ≥ 12 elenmeliydi"
+    s2 = d[d["kuyu"] == "SK-2"].set_index("derinlik_m")
+    assert s2.loc[1.5, "sonuc"] == "gerekmez", "YASS üstü elenmeliydi"
+    assert s2.loc[3.0, "sonuc"] == "sıvılaşma bekleniyor", s2.loc[3.0, "sonuc"]
+    assert "16.6.5" in s2.loc[13.5, "degerlendirme"], s2.loc[13.5, "degerlendirme"]
+    assert "20 m" in s2.loc[22.0, "degerlendirme"]
+    assert s2.loc[3.0, "FS_vs"] < 1.1 and "Vs1" in s2.columns
+    r = k.set_index("kuyu")
+    assert r.loc["SK-2", "LPI"] > 0 and r.loc["SK-1", "LPI"] == 0
+    assert os.path.exists(f"{ka.CIKTI}/{A}/tablo/{A}_sivilasma_profil.svg")
+    # DTS=4: IDI > 35 ve N1,60 > 20 olan 7,5 m deneyi muaf
+    d4, _ = ka.sivilasma(A, SDS=0.485, dts=4, grafik=False)
+    assert "16.6.6" in d4.set_index(["kuyu", "derinlik_m"]).loc[("SK-2", 7.5), "degerlendirme"]
+    try:
+        ka.sivilasma(A)
+        raise AssertionError("SDS yokken hata vermeliydi")
+    except ValueError:
+        pass
+    # MASW profili ile Vs ataması (satırda Vs yok)
+    g = pd.DataFrame({"kuyu": "M", "derinlik_m": [3.0, 6.0], "N": [8, 9], "zemin": "SM", "yass_m": 1.0})
+    dv, _ = ka.sivilasma(veri=g, SDS=0.4, vs_profil=[(0, 4, 170), (4, 10, 190)], grafik=False)
+    assert list(dv["Vs"]) == [170, 190]
+    return k
+
+
+def _geokod(sorgu):
+    if "Gap" in sorgu:
+        return gpd.GeoDataFrame(geometry=[Point(Y[1], Y[0]).buffer(0.003)], crs=4326)
+    if "Hilal" in sorgu:
+        return gpd.GeoDataFrame(geometry=[Point(Y[1] + 0.004, Y[0] - 0.003)], crs=4326)
+    raise ValueError("yok")
+
+
+ka.ox.geocode_to_gdf = _geokod
+
+
+def _kiyas_denetle():
+    g = ka.vs30_kiyas(A, Y, R)
+    gr = g.set_index("ad")
+    assert gr.loc["Gap", "konum"] == "sınır" and pd.notna(gr.loc["Gap", "tahmin_vs30"])
+    assert gr.loc["Hilal", "konum"] == "nokta+400 m"
+    assert gr.loc["Kardelen", "konum"] == "bulunamadı" and gr.loc["Kardelen", "olculen_sinif"] == "ZC"
+    o = pd.DataFrame({"ad": ["P1", "P2"], "vs30": [250, 420], "enlem": [Y[0], 38.5], "boylam": [Y[1], 41.5]})
+    p = ka.vs30_kiyas(A, Y, R, olcum=o).set_index("ad")
+    assert pd.notna(p.loc["P1", "tahmin_vs30"]) and "alan dışı" in p.loc["P2", "konum"]
+    return g
+
+
+def _kiyas_tezi():
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import kiyas_alpaslan2025 as kk
+    ok, _, _ = kk.denetle()
+    assert ok, "Alpaslan (2025) kıyası başarısız"
 
 pd.DataFrame([["Test çökme", Y[0] + 0.002, Y[1] + 0.001, "test", 50, ""]], columns=ka.OBRUK_SUTUN).to_csv(
     f"{ka.VERI}/{A}/{A}_obruk.csv", index=False)
@@ -118,6 +182,12 @@ ADIMLAR = [
     ("sondaj_turkce_excel", lambda: (lambda k: k if (k["kuyu"].iloc[0] == "ŞK-1" and abs(k["yass_m"].iloc[0] - 2.5) < 1e-9
                                                        and k["son_derinlik_m"].iloc[0] == 4.5) else (_ for _ in ()).throw(
         AssertionError("Türkçe Excel CSV yanlış okundu")))(ka.sondaj("excel", grafik=False))),
+    ("sondaj_sablon_sivilasma", lambda: ka.sivilasma("bos_alan", SDS=0.4, grafik=False)),
+    ("sivilasma", _sivi_denetle),
+    ("sivilasma_harita", lambda: ka.sivilasma_harita(A, Y, R, SDS=0.485)),
+    ("kiyas_alpaslan2025", _kiyas_tezi),
+    ("vs30_kiyas", _kiyas_denetle),
+    ("vs30_kiyas_harita", lambda: ka.vs30_kiyas_harita(A, Y, R)),
     ("lab_sablon_sisme", lambda: ka.sisme(ka.lab_sablon(A))),
     ("obruk", lambda: ka.obruk(A, Y, R)),
     ("obruk_harita", lambda: ka.obruk_harita(A, Y, R)),
@@ -136,7 +206,10 @@ ADIMLAR += [
     ("seri", lambda: ka.seri({A: Y, "test2": Y}, dist=R, tema="pafta", format="kare", onizleme=False)),
 ]
 ADIMLAR.append(("kutle", lambda: ka.kutle(A, Y, R, format="kare", vurgu=["x"], onizleme=False)))
-ADIMLAR.append(("rapor", lambda: ka.rapor(A, Y, R, esik=8, su_m=400)))
+ADIMLAR.append(("rapor", lambda: ka.rapor(A, Y, R, esik=8, su_m=400, SDS=0.485, vs30_olcum=True)))
+ADIMLAR.append(("rapor_bolumler", lambda: (lambda h: h if all(b in h for b in ("4c-2. Sıvılaşma", "4b-2. Vs30", "LPI"))
+                                           else (_ for _ in ()).throw(AssertionError("rapor bölümü eksik")))(
+    open(f"{ka.CIKTI}/{A}/rapor/{A}_{R}_rapor.html", encoding="utf-8").read())))
 
 hatalar = []
 for ad, f in ADIMLAR:

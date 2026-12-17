@@ -1,5 +1,18 @@
 # Sürümler
 
+## 0.22.0 — sıvılaşma (ÖA-1.1) ve Vs30 ölçüm kıyası
+- `sivilasma()`: TBDY 2018 16.6 eleme sırası (YASS, 20 m, PI ≥ 12, zemin türü, N1,60 ≥ 30, DTS = 4 muafiyetleri) ve
+  Ek 16B SPT yöntemi; Vs varsa Andrus ve Stokoe (2000) aynı deprem yüküyle (amax = 0,4·SDS); deney başına FS,
+  kuyu başına FSmin, sıvılaşabilir kalınlık, LPI (Iwasaki 1982); iki yöntemin kararı ayrışırsa uyarı
+- Sondaj şablonuna isteğe bağlı sütunlar: `IDI`, `PI`, `kil_yuzde`, `gamma`, `Vs`; `vs_profil` ile MASW katmanları
+- FS–derinlik grafiği (SVG/PNG), `sivilasma_harita()`, rapora "Sıvılaşma" bölümü (`rapor(..., SDS=...)`)
+- `sivilasma_ornek()`: Alpaslan (2025) Batman kent merkezi vakasının girdileri
+- Kıyas testi `testler/kiyas_alpaslan2025.py`: 19/19 kontrol; tezde 2 FS hatası ve 3 ara değer hatası saptandı
+- `vs30_kiyas()` / `vs30_kiyas_harita()`: Vs30 tahmini, Batman'da yayımlanmış 14 mahalle MASW ölçümüyle
+  (Can 2021; Şekho 2023) mahalle sınırında kıyaslanır; başka şehir için `olcum=` tablosu
+- Davranış değişikliği: CE verilmeyen SPT deneylerinde 1,0 yerine 0,75 alınır (güvenli tokmak, güvenli yanda); uyarı yazılır
+- Doğrulama kayıtları tek dosyada: `KIYAS.md`
+
 ## 0.21.3 — sağlamlaştırma
 - OSMnx 1.x yüklüyse açık uyarı (sistem 2.x API'sine göre yazıldı)
 
