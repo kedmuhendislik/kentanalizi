@@ -225,5 +225,12 @@ kontrol("Duvar arkası görünürlük sınırı D = (h − hg)·D_duvar/(H − h
 gz = ka._gorus_alani(z, 1.0, 0, 0, 1.7, 0.0)
 kontrol("Duvar arkasında zemin görünmez", not gz[0, 21:].any())
 
+# 15) Gündönümü öğle yükseklikleri: 90 − φ ± ε (ε ≈ 23,44°)
+for ay, isaret in ((6, +1), (12, -1)):
+    z_ = pd.date_range(f"2026-{ay:02d}-21 06:00", f"2026-{ay:02d}-21 12:00", freq="1min")
+    y_, _, d_ = ka.gunes_konumu(lat, lon, z_)
+    kontrol(f"21.{ay:02d} öğle yüksekliği = 90 − φ {'+' if isaret > 0 else '−'} ε", abs(y_.max() - (90 - lat + isaret * 23.44)) < 0.1,
+            f"{y_.max():.2f}° / {90 - lat + isaret * 23.44:.2f}°")
+
 print(f"\n{sum(sonuc)}/{len(sonuc)} analitik kontrol başarılı")
 sys.exit(0 if all(sonuc) else 1)

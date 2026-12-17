@@ -346,6 +346,20 @@ ADIMLAR += [
     ("kesit", lambda: ka.kesit(A, Y, R, aci=0, onizleme=False)),
     ("levha_A2", lambda: _levha()),
 ]
+ADIMLAR += [
+    ("gorsel_golge_poster", lambda: _gorsel_golge()),
+    ("gorsel_golge_animasyon", lambda: _gorsel_anim()),
+    ("gorsel_sirt_cizgileri", lambda: _gorsel_sirt()),
+    ("gorsel_yonelim_gulu", lambda: ka.yonelim_gulu(A, Y, R, onizleme=False)),
+    ("gorsel_iki_degiskenli", lambda: _gorsel_iki()),
+    ("gorsel_gunes_yolu", lambda: ka.gunes_yolu(Y, alan=A, onizleme=False)),
+    ("gorsel_yonelim_seri", lambda: _gorsel_seri()),
+    ("gorsel_kutle_gunes", lambda: _gorsel_kutle()),
+    ("gorsel_poster_gunes", lambda: ka.poster(A, Y, R, tema="gunes", format="kare", onizleme=False)),
+    ("gorsel_levha_uydusuz", lambda: _gorsel_levha()),
+    ("kent3d_gunes_rengi", lambda: ka.kent3d(A, Y, R, renk="gunes", bicimler=("html",), onizleme=False)),
+    ("gorsel_ag_mesafe", lambda: _gorsel_ag()),
+]
 for tema in ("isi", "bitki", "su"):
     ADIMLAR.append((f"poster_{tema}", lambda t=tema: ka.poster(A, Y, R, tema=t, format="kare", onizleme=False)))
 ADIMLAR.append(("rapor_tam", lambda: _rapor_tam()))
@@ -466,6 +480,69 @@ def _kent3d():
 def _gorunur():
     k = ka.gorunurluk(A, Y, R, gozlemciler=[Y, (Y[0] + 0.004, Y[1])], res=10, onizleme=False)
     assert k.dizi.max() == 2 and (k.dizi > 0).mean() > 0.01
+
+
+def _gorsel_golge():
+    for pal, fmt, saat in (("maket", "ig", "10:00"), ("kiremit", "kare", "15:00"), ("gece", "dikey", "12:00")):
+        ad = ka.golge_poster(A, Y, R, saat=saat, palet=pal, format=fmt, onizleme=False)
+        svg = open(ad + ".svg", encoding="utf-8").read()
+        assert all(g in svg for g in ("golgeler", "binalar", "atif")), "gölge posteri katmanları eksik"
+    assert ka.poster(A, Y, R, tema="golge", renk="murekkep", onizleme=False).endswith("murekkep_ig")
+    try:
+        ka.golge_poster(A, Y, R, saat="23:00", onizleme=False)
+        raise AssertionError("gece saatinde hata beklenirdi")
+    except ValueError:
+        pass
+
+
+def _gorsel_anim():
+    yol = ka.golge_animasyon(A, Y, R, adim_dk=30, onizleme=False)
+    assert os.path.getsize(yol) > 10000 and os.path.exists(yol.rsplit(".", 1)[0] + "_ogle.png")
+
+
+def _gorsel_sirt():
+    ad = ka.sirt_cizgileri(A, Y, R, cizgi=40, palet="kiremit", onizleme=False)
+    assert os.path.exists(ad + ".png") and ka.poster(A, Y, R, tema="sirt", onizleme=False).endswith("sirt_gece_ig")
+
+
+def _gorsel_iki():
+    _, _, hx = ka.morfoloji(A, Y, R)
+    d, yol = ka.iki_degiskenli(hx, "yogunluk_bsf_%", "boyut_yukseklik_ort" if "boyut_yukseklik_ort" in hx else
+                               "yogunluk_emsal", alan=A, onizleme=False)
+    assert os.path.exists(yol + ".png") and d.filter(like="_sinif").notna().any().any()
+
+
+def _gorsel_seri():
+    import shutil
+    shutil.copy(ka._vy(A, R, "yol"), ka._vy("test2", R, "yol"))
+    ad = ka.yonelim_seri({A: Y, "test2": Y}, dist=R, onizleme=False)
+    svg = open(ad + ".svg", encoding="utf-8").read()
+    assert "gul_test" in svg and "gul_test2" in svg
+
+
+def _gorsel_kutle():
+    ad = ka.kutle(A, Y, R, format="ig", gunes=("2026-12-21", "10:00"), onizleme=False)
+    svg = open(ad + ".svg", encoding="utf-8").read()
+    assert ad.endswith("_gunes") and "golgeler" in svg
+
+
+def _gorsel_levha():
+    ad = ka.levha(A, Y, R, aci=0, uydu=False, onizleme=False)
+    svg = open(ad + ".svg", encoding="utf-8").read()
+    paneller = [p for p in ("panel_topografya", "panel_zemin", "panel_su", "panel_gunes", "panel_golge", "panel_emsal")
+                if p in svg]
+    assert len(paneller) == 6, paneller
+
+
+def _gorsel_ag():
+    import io, contextlib, re
+    f = io.StringIO()
+    with contextlib.redirect_stdout(f):
+        ad = ka.ag_mesafe(A, Y, R, onizleme=False)
+    km = float(re.search(r"≤500 m: ([0-9.]+)", f.getvalue()).group(1))
+    # 100 m ızgarada r ağ mesafesi içindeki sokak uzunluğu = 4r²/a → r = 500 m: 10 km
+    assert abs(km - 10.0) < 0.6, f.getvalue()
+    assert "mesafe_bantlari" in open(ad + ".svg", encoding="utf-8").read()
 
 
 def _levha():

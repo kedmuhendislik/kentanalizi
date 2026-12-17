@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.24.0"
+SURUM = "0.25.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -532,15 +532,17 @@ def _tema(ad, renk):
               ("yol:cadde", "cizgi", dict(color="#2a2622", lw=0.35)),
               ("yol:arter", "cizgi", dict(color="#1a1714", lw=0.7))]
         return z, c, "#5d574f", False, False
-    if ad in ("isi", "bitki", "su"):   # uydu/hidroloji raster zemini + ince kent ağı
-        z = {"isi": "#1f2430", "bitki": "#efe7d4", "su": "#f2efe8"}[ad]
-        cizgi = "#f2ede4" if ad == "isi" else "#2b2723"
+    if ad in ("isi", "bitki", "su", "gunes"):   # uydu/hidroloji/güneş raster zemini + ince kent ağı
+        z = {"isi": "#1f2430", "bitki": "#efe7d4", "su": "#f2efe8", "gunes": "#1c1830"}[ad]
+        cizgi = "#f2ede4" if ad in ("isi", "gunes") else "#2b2723"
         c = [("yol:sokak", "cizgi", dict(color=cizgi, lw=0.14, alpha=0.55)),
              ("yol:cadde", "cizgi", dict(color=cizgi, lw=0.32, alpha=0.75)),
              ("yol:arter", "cizgi", dict(color=cizgi, lw=0.65, alpha=0.9))]
-        if ad != "su":
+        if ad == "gunes":
+            c = [("su", "alan", dict(fc="#121020"))] + [(k_, t_, {**s_, "alpha": s_["alpha"] * 0.5}) for k_, t_, s_ in c]
+        elif ad != "su":
             c = [("su", "alan", dict(fc="#3c78b4" if ad == "bitki" else "#2b3a4f"))] + c
-        return z, c, ("#d9d2c5" if ad == "isi" else "#5d574f"), False, False
+        return z, c, {"isi": "#d9d2c5", "gunes": "#2b2350"}.get(ad, "#5d574f"), False, False
     raise ValueError(f"Tema yok: {ad}. Seçenekler: pafta, monokrom, gece, nolli, topo, eskiz, zemin, isi, bitki, su")
 
 
@@ -645,7 +647,7 @@ def _panel(ax, alan, yer, dist, tema, renk, vurgu, vurgu_renk, bina, izgara, izg
         atif = f"{ATIF} | {DEM_ATIF}"
     if tema == "zemin":
         atif = f"{ATIF} | {DEM_ATIF} | {VS30_ATIF} — ön tahmin"
-    if tema in ("isi", "bitki", "su"):
+    if tema in ("isi", "bitki", "su", "gunes"):
         atif = f"{ATIF} | " + _raster_tema_ciz(ax, alan, yer, dist, tema, renk, olcek)
 
     z = 1
@@ -716,7 +718,9 @@ def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vu
     """Yazısız, katmanlı estetik harita üretir; SVG + PDF + PNG olarak kaydeder.
 
     tema         : pafta | monokrom | gece | nolli | topo | eskiz | zemin | isi (yüzey sıcaklığı) |
-                   bitki (NDVI) | su (HAND, drenaja göre yükseklik)
+                   bitki (NDVI) | su (HAND, drenaja göre yükseklik) | gunes (21 Mart güneşlenme saati) |
+                   golge (→ golge_poster, renk = palet adı) |
+                   sirt (→ sirt_cizgileri, renk = palet adı)
     format       : ig (3:4) | kare | dikey (9:16) | A4 | A3 | A2
     renk         : monokrom/gece/topo/eskiz ana rengi (ör. "#1d4e89")
     vurgu        : öne çıkarılacak katmanlar, ör. ["saglik", "okul", "aday"]
@@ -727,6 +731,10 @@ def poster(alan, yer, dist, tema="pafta", format="ig", renk=None, vurgu=None, vu
     olcek_cubugu : sol altta ölçek çubuğu (analitik paftalar için)
     kuzey        : sağ altta kuzey oku
     """
+    if tema == "golge":
+        return golge_poster(alan, yer, dist, palet=renk or "maket", format=format, kenar=kenar, onizleme=onizleme)
+    if tema == "sirt":
+        return sirt_cizgileri(alan, yer, dist, palet=renk or "gece", format=format, onizleme=onizleme)
     w, h, birim = FORMATLAR[format]
     win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
     olcek = min(win, hin) / 3.6
@@ -1734,13 +1742,15 @@ def _bina_yukseklik(g, kat_m=3.0):
 
 
 def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3.0,
-          vurgu=None, vurgu_renk="#1f5f8b", zemin="#e9e8e4", onizleme=True):
+          vurgu=None, vurgu_renk="#1f5f8b", zemin="#e9e8e4", gunes=None, utc_fark=3, onizleme=True):
     """3D bina kütlesi posteri (Paris/Soho tarzı beyaz kütleler).
 
     aci   : görüş açısı (derece, kuzeye göre döndürme)
     egim  : zemin basıklığı (1 = tepeden, küçüldükçe daha eğik)
     abart : yükseklik abartması (görsel)
     vurgu : renkle öne çıkarılacak bina adları listesi (OSM 'name' içinde arama)
+    gunes : ('YYYY-AA-GG', 'SS:DD') yerel saat ya da True (21 Aralık 10:00) → zemine düşen gölgeler ve güneşe
+            göre aydınlatılmış cepheler
     Not: Batman'da OSM'de kat bilgisi çoğu binada yoktur; yükseklikler taban alanından tahmin edilir.
     """
     w, h, birim = FORMATLAR[format]
@@ -1765,6 +1775,14 @@ def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3
     t = math.radians(aci)
     ct, st = math.cos(t), math.sin(t)
     zk = math.sqrt(max(1 - egim ** 2, 0.05))
+    g_yk = g_az = None
+    if gunes:
+        tarih_, saat_ = (pd.Timestamp(year=pd.Timestamp.now().year, month=12, day=21), "10:00") if gunes is True else gunes
+        yk_, az_, _ = gunes_konumu(*merkez, [_yerel_saat_utc(tarih_, saat_, utc_fark)])
+        g_yk, g_az = float(yk_[0]), float(az_[0])
+        if g_yk <= 0:
+            raise ValueError(f"Güneş ufkun altında ({g_yk:.1f}°).")
+        sx_, sy_ = math.sin(math.radians(g_az)), math.cos(math.radians(g_az))   # güneşe doğru yatay birim
 
     def ekran(x, y, z=0.0):
         xr = (x - cx) * ct - (y - cy) * st
@@ -1791,7 +1809,10 @@ def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3
             nxr = nx_ * ct - ny_ * st
             p1, p2 = ekran(x1, y1), ekran(x2, y2)
             q2, q1 = ekran(x2, y2, hh), ekran(x1, y1, hh)
-            isik = 0.5 + 0.5 * (-nxr / (math.hypot(nxr, nyr) or 1))
+            if g_yk is not None:                                 # güneşe bakan cephe aydınlık
+                isik = 0.25 + 0.75 * max(0.0, (nx_ * sx_ + ny_ * sy_) / (math.hypot(nx_, ny_) or 1))
+            else:
+                isik = 0.5 + 0.5 * (-nxr / (math.hypot(nxr, nyr) or 1))
             duvarlar.append(([p1[:2], p2[:2], q2[:2], q1[:2]], isik))
         for poly, isik in duvarlar:
             yuzler.append(poly)
@@ -1813,10 +1834,18 @@ def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3
             for part in getattr(geom, "geoms", [geom]):
                 segs.append([ekran(x, yy)[:2] for x, yy in part.coords])
                 lws.append(gen[sinif] * olcek)
-        lc = LineCollection(segs, colors="#9a9994", linewidths=lws, zorder=1, capstyle="round")
+        lc = LineCollection(segs, colors="#9a9994" if not gunes else _karis(zemin, "#9a9994", 0.4), linewidths=lws,
+                            zorder=1, capstyle="round")
         lc.set_gid("zemin_yol")
         ax.add_collection(lc)
 
+    if g_yk is not None:
+        gb = b[["geometry"]].assign(yukseklik_m=b["yuk"].to_numpy())
+        gol = [[ekran(x, yy)[:2] for x, yy in q.exterior.coords] for q in _golge_poligonlari(gb, g_yk, g_az)
+               if q is not None and q.geom_type == "Polygon"]
+        pg = PolyCollection(gol, facecolors=_karis(zemin, "#2f2c28", 0.4), edgecolors="none", zorder=1.5)
+        pg.set_gid("golgeler")
+        ax.add_collection(pg)
     pc = PolyCollection(yuzler, facecolors=renkler, edgecolors="#7d7c77", linewidths=0.12 * olcek, zorder=2)
     pc.set_gid("binalar")
     ax.add_collection(pc)
@@ -1837,7 +1866,7 @@ def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3
                   fontsize=3.0 * olcek, color="#77746d")
     tt.set_gid("atif")
 
-    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_kutle_{format}"
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_kutle_{format}" + ("_gunes" if g_yk is not None else "")
     for uz in ("svg", "pdf"):
         fig.savefig(f"{ad}.{uz}", facecolor=zemin)
     fig.savefig(f"{ad}.png", dpi=300, facecolor=zemin)
@@ -3898,8 +3927,12 @@ def _ag(alan, yer, dist, crs):
         xy = np.array([(G.nodes[n]["x"], G.nodes[n]["y"]) for n in ids])
         return G, ids, xy
     import momepy
+    import shapely
     y = getir(alan, yer, dist, "yol").to_crs(crs).explode(index_parts=False)
-    y = y[y.geom_type == "LineString"].reset_index(drop=True)
+    y = y[y.geom_type == "LineString"]
+    # kesişimlerde düğümle (birleşim çizgileri kesişim noktalarından böler): düğümsüz çizgi verisinde ağ kopuk kalmasın
+    parca = shapely.get_parts(shapely.union_all(y.geometry.to_numpy()))
+    y = gpd.GeoDataFrame(geometry=parca[shapely.get_type_id(parca) == 1], crs=crs).reset_index(drop=True)
     y["length"] = y.length
     G = momepy.gdf_to_nx(y[["length", "geometry"]], approach="primal", length="length", multigraph=False,
                          directed=False)
@@ -5047,14 +5080,31 @@ def levha(alan, yer, dist, aci=90, senaryo_m=2.0, uydu=True, zemin="#f4f1ea", re
         except Exception as ex:
             print("Bitki paneli atlandı:", type(ex).__name__)
 
+    def p_gunes(ax):
+        with _ctx.redirect_stdout(_io.StringIO()):
+            k_, _ = golge(alan, yer, dist, res=max(4, int(round(dist / 250))), onizleme=False)
+        cm = LinearSegmentedColormap.from_list("gunes", [_karis(renk, zemin, 0.15), "#5a4a6e", "#c98a3c", "#f3d27a", zemin])
+        im = ax.imshow(k_.dizi, extent=k_.kapsam, cmap=cm, vmin=float(np.nanpercentile(k_.dizi, 2)),
+                       vmax=float(np.nanpercentile(k_.dizi, 99)), interpolation="bilinear", zorder=0)
+        im.set_gid("gunes")
+
+    def p_golge(ax):
+        if not len(bn):
+            raise ValueError("bina yok")
+        yk_, az_, _ = gunes_konumu(lat, lon, [_yerel_saat_utc(pd.Timestamp(year=pd.Timestamp.now().year, month=12,
+                                                                           day=21), "10:00", 3)])
+        g_ = gpd.GeoDataFrame(geometry=_golge_poligonlari(bn.explode(index_parts=False).reset_index(drop=True)
+                                                          .pipe(lambda x: x[x.geom_type == "Polygon"]),
+                                                          float(yk_[0]), float(az_[0])), crs=crs)
+        _ciz(ax, g_, "alan", dict(fc=_karis(renk, zemin, 0.62)), 1.0, "golge_21aralik_1000", 1)
+        _ciz(ax, bn, "alan", dict(fc=renk), 1.0, "bina", 2)
+
     def p_morf(ax):
         with _ctx.redirect_stdout(_io.StringIO()):
             _, _, hx = morfoloji(alan, yer, dist, profil=False)
         cm = LinearSegmentedColormap.from_list("em", [zemin, _karis(renk, zemin, 0.7), _karis(renk, zemin, 0.35), renk])
         hx.plot(ax=ax, column="yogunluk_emsal", cmap=cm, edgecolor=zemin, linewidth=0.3, zorder=1).collections[-1].set_gid("emsal")
-    while len(paneller) < 6:
-        paneller.append(("emsal", p_morf))
-        break
+    paneller += [("gunes", p_gunes), ("golge", p_golge), ("emsal", p_morf)]
     for i, (ad, fonk) in enumerate(paneller[:6]):
         satir, sutun = divmod(i, 3)
         k = kutu(m_mm + sutun * (kucuk + g_mm), y_r1 if satir == 0 else y_r2, kucuk, kucuk)
@@ -5084,8 +5134,18 @@ def levha(alan, yer, dist, aci=90, senaryo_m=2.0, uydu=True, zemin="#f4f1ea", re
 
 # ---------------------------------------------------------------- poster için raster temalar
 def _raster_tema_ciz(ax, alan, yer, dist, tema, renk, olcek):
-    """isi | bitki | su temalarının raster zeminini çizer → ek atıf."""
+    """isi | bitki | su | gunes temalarının raster zeminini çizer → ek atıf."""
     zemin = "#f2efe8"
+    if tema == "gunes":                                  # 21 Mart güneşlenme süresi (gölge analizi)
+        with _ctx.redirect_stdout(_io.StringIO()):
+            k_, _ = golge(alan, yer, dist, res=max(4, int(round(dist / 250))), onizleme=False)
+        r = renk or "#f2b33d"
+        cm = LinearSegmentedColormap.from_list("gunes", ["#1c1830", "#3d2c5c", _karis("#3d2c5c", r, 0.55), r,
+                                                         _karis(r, "#fff8e1", 0.7)])
+        im = ax.imshow(k_.dizi, extent=k_.kapsam, cmap=cm, vmin=float(np.nanpercentile(k_.dizi, 2)),
+                       vmax=float(np.nanpercentile(k_.dizi, 99)), interpolation="bilinear", zorder=0)
+        im.set_gid("gunes")
+        return DEM_ATIF + " — güneşlenme (NOAA)"
     if tema == "su":
         if not os.path.exists(_vy(alan, dist, "hand", "tif")):
             with _ctx.redirect_stdout(_io.StringIO()):
@@ -5690,6 +5750,18 @@ def _bina_renkleri(b, alan, yer, dist, renk, crs):
             h = _ornekle(Katman("h", a, tr, c), p.x.to_numpy(), p.y.to_numpy(), "nearest")
             return [_hex_rgb("#2f6db5" if (np.isfinite(x) and x <= 2) else "#d9d4c7") for x in h], "HAND ≤ 2 m"
         print("HAND yok (önce ka.su); yükseklik rengi kullanıldı.")
+    if renk == "gunes":
+        try:
+            with _ctx.redirect_stdout(_io.StringIO()):
+                k_, _ = golge(alan, yer, dist, res=max(4, int(round(dist / 250))), onizleme=False)
+            p = b.representative_point()
+            v = _ornekle(k_, p.x.to_numpy(), p.y.to_numpy(), "nearest")
+            sinir = np.nanpercentile(v, [20, 40, 60, 80]) if np.isfinite(v).any() else [0, 0, 0, 0]
+            pal = ["#3d2c5c", "#7a4b6e", "#c46d4f", "#e9a13b", "#f7dc7c"]
+            return [_hex_rgb(pal[int(np.searchsorted(sinir, x_))] if np.isfinite(x_) else "#cccccc") for x_ in v], \
+                "çatı güneşlenmesi (21 Mart)"
+        except Exception as ex:
+            print(f"Güneşlenme rengi yok ({type(ex).__name__}); yükseklik rengi kullanıldı.")
     kat = b["yukseklik_m"] / 3.0
     return [_hex_rgb(next(c for s, c in YUKSEKLIK_RENK if k_ <= s)) for k_ in kat], "kat sınıfı"
 
@@ -5799,6 +5871,7 @@ def kent3d(alan, yer, dist, renk="yukseklik", kat_m=3.0, abart=1.0, bicimler=("h
     """LoD1 3B kent modeli: binalar arazi kotuna oturtulup yükseklikleriyle yükseltilir.
 
     renk: 'yukseklik' (kat sınıfı) | 'zemin' (TBDY Vs30 sınıfı) | 'oncelik' (ka.sentez sonucu) | 'taskin' (HAND ≤ 2 m)
+          | 'gunes' (çatının 21 Mart güneşlenmesi, beş dilim)
     abart: düşey abartma (yalnız HTML görüntüleyici) · bicimler: html, cityjson, obj, dxf
     Çıktılar cikti/<alan>/3b/: etkileşimli HTML (telefonda döndürülebilir), CityJSON 2.0 (QGIS/ninja), OBJ (Blender,
     SketchUp), DXF (taban polyline + kalınlık = yükseklik; CAD'de 3B görünüm) → binalar GeoDataFrame
@@ -6062,3 +6135,614 @@ def gorunurluk(alan, yer, dist, gozlemciler=None, res=4, h_gozlemci=1.7, h_hedef
     print("⚠", GORUNUR_NOT)
     _hizli_harita(k, "viridis", f"{alan}_{dist}_gorunurluk", 0, max(1, len(gozlemciler)), alan=alan, onizleme=onizleme)
     return k
+
+
+# ================================================================ 0.25.0 — görselleştirme
+# Yazısız ürünler (yalnız zorunlu atıf). Paletler birbirinin şablonu değildir: maket (mimari gölge etüdü),
+# kiremit, gece, mürekkep, okyanus. Her ürün SVG + PDF + PNG (ya da MP4) olarak poster/ klasörüne yazılır.
+PALETLER = {
+    "maket":   {"zemin": "#cfc9bd", "golge": "#4b463f", "golge_a": 0.55, "bina": "#fbf9f4", "yol": "#dcd7cc",
+                "su": "#b9c3c2", "atif": "#6f695e"},
+    "kiremit": {"zemin": "#c4593a", "golge": "#4d170c", "golge_a": 0.42, "bina": "#f4ead6", "yol": "#d27255",
+                "su": "#8e3b28", "atif": "#f4ead6"},
+    "gece":    {"zemin": "#2a3243", "golge": "#06080d", "golge_a": 0.7, "bina": "#f0cf6a", "yol": "#364156",
+                "su": "#1b2230", "atif": "#9aa0ab"},
+    "murekkep": {"zemin": "#f1ece1", "golge": "#1a1a1f", "golge_a": 0.16, "bina": "#16161a", "yol": "#ffffff",
+                 "su": "#d9dcd6", "atif": "#7a7468"},
+    "okyanus": {"zemin": "#123c4a", "golge": "#03131a", "golge_a": 0.5, "bina": "#e9f1ec", "yol": "#1b4c5c",
+                "su": "#0b2c37", "atif": "#9fc1c4"},
+}
+GOLGE_GORSEL_NOT = ("Gölgeler düz zemin kabulüyle (ayak izi ve yükseklikten) çizilir; içbükey ayak izlerinde dışbükey "
+                    "zarf kullanıldığından gölge biraz büyük görünebilir. Analiz değerleri için ka.golge() kullanın.")
+
+
+def _palet(ad):
+    if isinstance(ad, dict):
+        return {**PALETLER["maket"], **ad}
+    if ad not in PALETLER:
+        raise ValueError(f"palet: {', '.join(PALETLER)} ya da renk sözlüğü")
+    return PALETLER[ad]
+
+
+def _pencere(yer, dist, oran):
+    """Format oranına göre kare içinden kırpılan görüntü penceresi (metrik) → (x0, x1, y0, y1, crs)."""
+    kare, crs = _kare_m(yer, dist)
+    cx, cy = kare.centroid.coords[0]
+    H = 2 * dist if oran <= 1 else 2 * dist / oran
+    W = H * oran
+    return cx - W / 2, cx + W / 2, cy - H / 2, cy + H / 2, crs
+
+
+def _yerel_saat_utc(tarih, saat, utc_fark):
+    t = pd.Timestamp(f"{pd.Timestamp(tarih):%Y-%m-%d} {saat}")
+    return t - pd.Timedelta(hours=utc_fark)
+
+
+def _golge_poligonlari(b, yuk, az, en_dusuk=2.0):
+    """Düz zeminde bina gölgeleri: ayak izi ve güneşin tersine kaydırılmış kopyasının dışbükey zarfı (vektörel)."""
+    import shapely
+    tg = math.tan(math.radians(max(yuk, en_dusuk)))
+    vx, vy = -math.sin(math.radians(az)) / tg, -math.cos(math.radians(az)) / tg
+    xy, idx = shapely.get_coordinates(b.geometry.to_numpy(), return_index=True)
+    h = b["yukseklik_m"].to_numpy()[idx]
+    hepsi = np.vstack([xy, np.column_stack([xy[:, 0] + vx * h, xy[:, 1] + vy * h])])
+    kim = np.concatenate([idx, idx])
+    sira = np.argsort(kim, kind="stable")
+    return shapely.convex_hull(shapely.multipoints(hepsi[sira], indices=kim[sira]))
+
+
+def _gorsel_katmanlar(alan, yer, dist, crs, kat_m=3.0):
+    b, _, _ = _binalar_m(alan, yer, dist, kat_m)
+    if len(b):
+        b = b.explode(index_parts=False).reset_index(drop=True)
+        b = b[b.geom_type == "Polygon"].reset_index(drop=True)
+    yol = getir(alan, yer, dist, "yol")
+    yol = yol[yol.geom_type.isin(["LineString", "MultiLineString"])].to_crs(crs) if len(yol) else yol
+    su = getir(alan, yer, dist, "su")
+    su = su[su.geom_type.isin(["Polygon", "MultiPolygon"])].to_crs(crs) if len(su) else su
+    return b, yol, su
+
+
+def _yol_genislik(yol, olcek):
+    if not len(yol) or "highway" not in yol:
+        return 0.5 * olcek
+    s = yol["highway"].map(lambda v: yol_sinifi(v) if not isinstance(v, list) else yol_sinifi(v[0]))
+    return s.map({"arter": 1.3, "cadde": 0.9, "sokak": 0.55, "servis": 0.4, "yaya": 0.3}).fillna(0.4).to_numpy() * olcek
+
+
+def golge_poster(alan, yer, dist, tarih=None, saat="10:00", utc_fark=3, palet="maket", format="ig", kenar=0.0,
+                 yollar=True, kat_m=3.0, onizleme=True):
+    """Gölge posteri: binalar ve verilen an'daki gölgeleri (yazısız; mimari gölge etüdü estetiği).
+
+    tarih: 'YYYY-AA-GG' (varsayılan bu yılın 21 Aralık'ı: en uzun gölgeler) · saat: yerel saat 'SS:DD'
+    utc_fark: yerel saatin UTC farkı (Türkiye +3) · palet: maket | kiremit | gece | murekkep | okyanus | sözlük
+    """
+    from matplotlib.collections import PolyCollection, LineCollection as _LC
+    import shapely
+    p = _palet(palet)
+    tarih = pd.Timestamp(tarih) if tarih else pd.Timestamp(year=pd.Timestamp.now().year, month=12, day=21)
+    lat, lon = konum(yer)
+    yk, az, _ = gunes_konumu(lat, lon, [_yerel_saat_utc(tarih, saat, utc_fark)])
+    yk, az = float(yk[0]), float(az[0])
+    if yk <= 0:
+        raise ValueError(f"{tarih:%d.%m.%Y} {saat}'te güneş ufkun altında (yükseklik {yk:.1f}°).")
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+    k = kenar * min(win, hin)
+    ax_w, ax_h = win - 2 * k, hin - 2 * k
+    x0, x1, y0, y1, crs = _pencere(yer, dist, ax_w / ax_h)
+    b, yol, su = _gorsel_katmanlar(alan, yer, dist, crs, kat_m)
+    fig = Figure(figsize=(win, hin), facecolor=p["zemin"])
+    ax = fig.add_axes([k / win, k / hin, ax_w / win, ax_h / hin])
+    ax.set_facecolor(p["zemin"])
+    ax.set_xlim(x0, x1)
+    ax.set_ylim(y0, y1)
+    ax.set_aspect("equal")
+    ax.set_axis_off()
+
+    def poli(geoms):
+        parca = []
+        for g in geoms:
+            for q in getattr(g, "geoms", [g]):
+                if q.geom_type == "Polygon" and not q.is_empty:
+                    parca.append(np.asarray(q.exterior.coords))
+        return parca
+
+    if len(su):
+        pc = PolyCollection(poli(su.geometry), facecolors=p["su"], edgecolors="none", zorder=1)
+        pc.set_gid("su")
+        ax.add_collection(pc)
+    if yollar and len(yol):
+        seg, gen = [], []
+        lw = _yol_genislik(yol, olcek)
+        for g, w_ in zip(yol.geometry, lw):
+            for q in getattr(g, "geoms", [g]):
+                seg.append(np.asarray(q.coords))
+                gen.append(w_)
+        lc = _LC(seg, colors=p["yol"], linewidths=gen, capstyle="round", zorder=2)
+        lc.set_gid("yollar")
+        ax.add_collection(lc)
+    if len(b):
+        gol = _golge_poligonlari(b, yk, az)
+        renk = _karis(p["zemin"], p["golge"], p["golge_a"])
+        pc = PolyCollection(poli(gol), facecolors=renk, edgecolors="none", zorder=3)
+        pc.set_gid("golgeler")
+        ax.add_collection(pc)
+        delikli = []
+        for g in b.geometry:
+            delikli.append(np.asarray(g.exterior.coords))
+        pc = PolyCollection(delikli, facecolors=p["bina"], edgecolors="none", zorder=4)
+        pc.set_gid("binalar")
+        ax.add_collection(pc)
+        avlu = [np.asarray(i.coords) for g in b.geometry for i in g.interiors]
+        if avlu:
+            ax.add_collection(PolyCollection(avlu, facecolors=renk, edgecolors="none", zorder=4.5))
+    t = fig.text(1 - (k / win) - 0.012, (k / hin) + 0.008, ATIF, ha="right", va="bottom", fontsize=3.2 * olcek,
+                 color=p["atif"], alpha=0.85)
+    t.set_gid("atif")
+    pal = palet if isinstance(palet, str) else "ozel"
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_golge_{tarih:%m%d}_{saat.replace(':', '')}_{pal}_{format}"
+    _kaydet(fig, ad, p["zemin"], onizleme)
+    print(f"Gölge posteri ({tarih:%d.%m.%Y} {saat}, güneş {yk:.1f}° yükseklik, {az:.0f}° azimut; "
+          f"10 m bina gölgesi {10 / math.tan(math.radians(yk)):.1f} m): {ad}.svg | .pdf | .png")
+    print("⚠", GOLGE_GORSEL_NOT)
+    return ad
+
+
+def _font(boyut):
+    from PIL import ImageFont
+    try:
+        from matplotlib import font_manager
+        return ImageFont.truetype(font_manager.findfont("DejaVu Sans"), boyut)
+    except Exception:
+        return ImageFont.load_default()
+
+
+def golge_animasyon(alan, yer, dist, tarih=None, adim_dk=5, fps=15, palet="maket", format="dikey", utc_fark=3,
+                    kat_m=3.0, gunes_izi=True, onizleme=True):
+    """Gün boyu gölge animasyonu (MP4, H.264; ffmpeg yoksa GIF) — Reels/hikâye için yazısız.
+
+    tarih: varsayılan bu yılın 21 Aralık'ı · adim_dk: kare aralığı (dk) · gunes_izi: köşede güneş yayı ve konumu
+    """
+    import shutil as _shutil
+    import subprocess
+    import tempfile
+    from PIL import Image, ImageDraw
+    from rasterio.features import rasterize
+    from rasterio.transform import from_bounds
+    p = _palet(palet)
+    tarih = pd.Timestamp(tarih) if tarih else pd.Timestamp(year=pd.Timestamp.now().year, month=12, day=21)
+    lat, lon = konum(yer)
+    w, h, birim = FORMATLAR[format]
+    if birim != "px":
+        raise ValueError("Animasyon için piksel formatı seçin: ig, kare, dikey")
+    x0, x1, y0, y1, crs = _pencere(yer, dist, w / h)
+    b, yol, su = _gorsel_katmanlar(alan, yer, dist, crs, kat_m)
+    if not len(b):
+        raise ValueError("Bina yok: gölge animasyonu kurulamaz.")
+    S = 2                                                     # kenar yumuşatma için 2× çizim
+    W, H = w * S, h * S
+    tr = from_bounds(x0, y0, x1, y1, W, H)
+    px = (x1 - x0) / W
+
+    def maske(geoms, tumu=False):
+        g = [q for q in geoms if q is not None and not q.is_empty]
+        return rasterize([(q, 1) for q in g], out_shape=(H, W), transform=tr, fill=0, dtype="uint8",
+                         all_touched=tumu).astype(bool) if g else np.zeros((H, W), bool)
+
+    def rgb(hx):
+        return np.array([int(hx.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)], dtype=np.float32)
+
+    taban = np.empty((H, W, 3), np.uint8)
+    taban[:] = rgb(p["zemin"]).astype(np.uint8)
+    if len(su):
+        taban[maske(su.geometry)] = rgb(p["su"]).astype(np.uint8)
+    if len(yol):
+        gen = _yol_genislik(yol, 1.0) * 7.7                       # metre: arter ≈ 10, cadde ≈ 7, sokak ≈ 4
+        taban[maske([g.buffer(max(gw, 1.5 * px) / 2) for g, gw in zip(yol.geometry, gen)])] = \
+            rgb(p["yol"]).astype(np.uint8)
+    bm = maske(b.geometry)
+    zaman = pd.date_range(tarih - pd.Timedelta(hours=utc_fark), tarih + pd.Timedelta(hours=24 - utc_fark),
+                          freq=f"{adim_dk}min")
+    yk, az, _ = gunes_konumu(lat, lon, zaman)
+    sec = yk > 4.0
+    yk, az = yk[sec], az[sec]
+    if not len(yk):
+        raise ValueError("Bu tarihte güneş yeterince yükselmiyor.")
+    gc, gs = rgb(p["golge"]), p["golge_a"]
+    bc = rgb(p["bina"])
+    atif_font = _font(int(13 * S * w / 1080))
+    gecici = tempfile.mkdtemp(prefix="ka_anim_")
+    az_min, az_max, yk_maks = az.min(), az.max(), yk.max()
+    for i, (y_, a_) in enumerate(zip(yk, az)):
+        img = taban.copy()
+        gm = maske(_golge_poligonlari(b, y_, a_)) & ~bm
+        img[gm] = (img[gm].astype(np.float32) * (1 - gs) + gc * gs).clip(0, 255).astype(np.uint8)
+        img[bm] = bc.astype(np.uint8)
+        im = Image.fromarray(img)
+        d = ImageDraw.Draw(im)
+        if gunes_izi:                                          # sol altta güneş yayı: azimut → yatay, yükseklik → düşey
+            r = int(0.07 * W)
+            ox, oy = int(0.06 * W), int(H - 0.06 * W - 0.04 * H)
+            yay = [(ox + r * (az_ - az_min) / max(az_max - az_min, 1e-6) * 2, oy - r * yy / max(yk_maks, 1e-6))
+                   for az_, yy in zip(az, yk)]
+            d.line(yay, fill=p["atif"], width=max(1, S))
+            gx = ox + r * (a_ - az_min) / max(az_max - az_min, 1e-6) * 2
+            gy = oy - r * y_ / max(yk_maks, 1e-6)
+            rr = int(0.012 * W)
+            d.ellipse([gx - rr, gy - rr, gx + rr, gy + rr], fill=p["bina"])
+        tw = d.textlength(ATIF, font=atif_font)
+        d.text((W - tw - 0.02 * W, H - 0.02 * H - atif_font.size), ATIF, fill=p["atif"], font=atif_font)
+        im.resize((w, h), Image.LANCZOS).save(f"{gecici}/{i:04d}.png")
+    pal = palet if isinstance(palet, str) else "ozel"
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_golge_anim_{tarih:%m%d}_{pal}_{format}"
+    if _shutil.which("ffmpeg"):
+        hedef = ad + ".mp4"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps), "-i", f"{gecici}/%04d.png",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                        "-movflags", "+faststart", hedef], check=True)
+    else:
+        hedef = ad + ".gif"
+        kareler = [Image.open(f"{gecici}/{i:04d}.png") for i in range(len(yk))]
+        kareler[0].save(hedef, save_all=True, append_images=kareler[1:], duration=int(1000 / fps), loop=0)
+    _shutil.copy(f"{gecici}/{len(yk) // 2:04d}.png", ad + "_ogle.png")
+    _shutil.rmtree(gecici, ignore_errors=True)
+    print(f"Gölge animasyonu ({tarih:%d.%m.%Y}, {len(yk)} kare, {len(yk) / fps:.1f} s, {w}×{h}): {hedef}")
+    print("⚠", GOLGE_GORSEL_NOT)
+    if onizleme:
+        try:
+            from IPython.display import Video, Image as _Im, display
+            display(Video(hedef, embed=True, width=320) if hedef.endswith(".mp4") else _Im(hedef, width=320))
+        except Exception:
+            pass
+    return hedef
+
+
+# ---------------------------------------------------------------- sırt çizgileri (yükselti profilleri)
+SIRT_PALET = {"gece": ("#0e1016", "#ece6d6"), "kagit": ("#efe9dc", "#1b1a1f"), "kiremit": ("#bf5638", "#f6ecd8"),
+              "okyanus": ("#0f3442", "#d8ece6"), "zeytin": ("#5b6236", "#f1ead2")}
+
+
+def sirt_cizgileri(alan, yer, dist, cizgi=72, abart=5.0, palet="gece", format="ig", kenar=0.07, kalinlik=0.7,
+                   yumusat=1.2, onizleme=True):
+    """Yükselti profillerinden sırt çizgisi posteri (kuzeyden güneye, öndeki profil arkadakini örter; yazısız).
+
+    cizgi: profil sayısı · abart: en yüksek kabartmanın profil aralığına oranı · palet: gece | kagit | kiremit |
+    okyanus | zeytin | (zemin, çizgi) · geniş alan (dist 3–15 km) ve belirgin rölyefte en iyi sonuç verir.
+    """
+    from scipy.ndimage import gaussian_filter, zoom
+    zemin, renk = SIRT_PALET[palet] if isinstance(palet, str) else palet
+    dk = _dem_katman(alan, yer, dist)
+    z = np.where(np.isfinite(dk.dizi), dk.dizi, np.nanmin(dk.dizi)).astype("float64")
+    if yumusat:
+        z = gaussian_filter(z, yumusat)
+    z = zoom(z, (1, max(1, 600 // z.shape[1])), order=3)
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+    k = kenar * min(win, hin)
+    fig = Figure(figsize=(win, hin), facecolor=zemin)
+    ax = fig.add_axes([k / win, k / hin, 1 - 2 * k / win, 1 - 2 * k / hin])
+    ax.set_facecolor(zemin)
+    satir = np.linspace(0, z.shape[0] - 1, cizgi).round().astype(int)
+    zmin, zmax = float(z.min()), float(z.max())
+    rel = max(zmax - zmin, 1.0)
+    x = np.linspace(0, 1, z.shape[1])
+    aralik = 1.0
+    for i, r in enumerate(satir):                        # kuzey (arka) → güney (ön)
+        taban = -i * aralik
+        yv = taban + abart * aralik * (z[r] - zmin) / rel
+        ax.fill_between(x, yv, taban - abart * aralik * 2, color=zemin, lw=0, zorder=2 * i)
+        ax.plot(x, yv, color=renk, lw=kalinlik * olcek, zorder=2 * i + 1, solid_capstyle="round")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(-(cizgi - 1) * aralik - aralik, abart * aralik + aralik)
+    ax.set_axis_off()
+    t = fig.text(1 - (k / win), (k / hin) * 0.45, f"{DEM_ATIF}", ha="right", va="center", fontsize=3.0 * olcek,
+                 color=renk, alpha=0.6)
+    t.set_gid("atif")
+    pal = palet if isinstance(palet, str) else "ozel"
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_sirt_{pal}_{format}"
+    _kaydet(fig, ad, zemin, onizleme)
+    print(f"Sırt çizgileri: {cizgi} profil, kabartma {zmin:.0f}–{zmax:.0f} m (×{abart} aralık): {ad}.svg | .pdf | .png")
+    return ad
+
+
+# ---------------------------------------------------------------- sokak yönelim gülü
+def _yonler(cizgiler):
+    """Çizgi parçalarının yönleri (0–180°, kuzeyden saat yönünde) ve uzunlukları."""
+    import shapely
+    xy, idx = shapely.get_coordinates(np.asarray(cizgiler), return_index=True)
+    ayni = idx[1:] == idx[:-1]
+    dx, dy = (xy[1:, 0] - xy[:-1, 0])[ayni], (xy[1:, 1] - xy[:-1, 1])[ayni]
+    L = np.hypot(dx, dy)
+    return np.mod(np.degrees(np.arctan2(dx, dy)), 180.0), L
+
+
+def _yonelim_dagilim(alan, yer, dist, kutu=36):
+    """Uzunluk ağırlıklı, iki yönlü sokak yönelim dağılımı → (oranlar, φ, entropi)."""
+    kare, crs = _kare_m(yer, dist)
+    yol = getir(alan, yer, dist, "yol")
+    yol = yol[yol.geom_type.isin(["LineString", "MultiLineString"])].to_crs(crs)
+    yol = yol[yol.intersects(kare)].clip(kare).explode(index_parts=False)
+    yol = yol[yol.geom_type == "LineString"]
+    yon, L = _yonler(yol.geometry.to_numpy())
+    yon = np.concatenate([yon, yon + 180.0])
+    L = np.concatenate([L, L])
+    gen = 360.0 / kutu
+    say, _ = np.histogram(np.mod(yon + gen / 2, 360), bins=kutu, range=(0, 360), weights=L)
+    f = say / max(say.sum(), 1e-9)
+    H0 = -np.sum(f[f > 0] * np.log(f[f > 0]))
+    return f, 1 - ((H0 - math.log(4)) / (math.log(kutu) - math.log(4))) ** 2, H0
+
+
+def _gul_ciz(ax, f, zemin, renk, alan_orantili=True):
+    kutu = len(f)
+    gen = 360.0 / kutu
+    ax.set_facecolor(zemin)
+    ax.set_theta_zero_location("N")
+    ax.set_theta_direction(-1)
+    yuk = np.sqrt(f / max(f.max(), 1e-12)) if alan_orantili else f / max(f.max(), 1e-12)
+    ax.bar(np.radians(np.arange(kutu) * gen), yuk, width=np.radians(gen) * 0.92, color=renk, edgecolor="none",
+           alpha=0.95, zorder=2)
+    ax.set_ylim(0, 1.05)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.spines["polar"].set_visible(False)
+    ax.grid(False)
+
+
+def yonelim_seri(yerler, dist=1000, kutu=36, palet="kagit", format="ig", sutun=None, onizleme=True):
+    """Birden çok yerin sokak yönelim gülleri aynı ölçekte ızgarada (Boeing 2019 karşılaştırması; yazısız).
+
+    yerler: {ad: yer} (ad klasör adıdır) → poster yolu; φ değerleri tablo olarak yazdırılır
+    """
+    zemin, renk = SIRT_PALET[palet] if isinstance(palet, str) else palet
+    adlar = list(yerler)
+    n = len(adlar)
+    sutun = sutun or int(math.ceil(math.sqrt(n)))
+    satir = int(math.ceil(n / sutun))
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+    fig = Figure(figsize=(win, hin), facecolor=zemin)
+    kenar = 0.08
+    hw, hh = (1 - 2 * kenar) / sutun, (1 - 2 * kenar) / satir
+    tablo = []
+    for i, ad in enumerate(adlar):
+        f, phi, H0 = _yonelim_dagilim(ad, yerler[ad], dist, kutu)
+        r, c = divmod(i, sutun)
+        boy = 0.82 * min(hw * win, hh * hin)
+        x = kenar + (c + 0.5) * hw - boy / win / 2
+        y = 1 - kenar - (r + 0.5) * hh - boy / hin / 2
+        ax = fig.add_axes([x, y, boy / win, boy / hin], projection="polar")
+        _gul_ciz(ax, f, zemin, renk)
+        ax.set_gid(f"gul_{ad}")
+        tablo.append({"yer": ad, "phi": round(float(phi), 3), "entropi": round(float(H0), 3)})
+    fig.text(0.985, 0.012, ATIF, ha="right", va="bottom", fontsize=3.0 * olcek, color=renk, alpha=0.55).set_gid("atif")
+    pal = palet if isinstance(palet, str) else "ozel"
+    hedef = f"{_ck('seri', 'poster')}/yonelim_{'_'.join(adlar)[:60]}_{dist}_{pal}_{format}"
+    _kaydet(fig, hedef, zemin, onizleme)
+    t = pd.DataFrame(tablo)
+    print("Sokak yönelim düzeni φ (0 düzensiz – 1 ızgara), soldan sağa, yukarıdan aşağı:")
+    print(t.to_string(index=False))
+    return hedef
+
+
+def gunes_yolu(yer, yil=None, utc_fark=3, palet="kagit", format="kare", onizleme=True, alan=None):
+    """Güneş yörünge diyagramı (kutupsal; merkez başucu, kenar ufuk): 21'lerin gün yolları ve saat eğrileri
+    (analemma), gündönümleri ve ekinoks vurgulu. Yazısız; mimari/kentsel gölge çalışmalarına altlık."""
+    zemin, renk = SIRT_PALET[palet] if isinstance(palet, str) else palet
+    lat, lon = konum(yer)
+    yil = yil or pd.Timestamp.now().year
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+    fig = Figure(figsize=(win, hin), facecolor=zemin)
+    r_ = 0.8 * min(win, hin)
+    ax = fig.add_axes([(win - r_) / 2 / win, (hin - r_) / 2 / hin, r_ / win, r_ / hin], projection="polar")
+    ax.set_facecolor(zemin)
+    ax.set_theta_zero_location("N")
+    ax.set_theta_direction(-1)
+    ax.set_ylim(0, 90)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.spines["polar"].set_color(renk)
+    ax.spines["polar"].set_linewidth(0.6 * olcek)
+    ince = _karis(renk, zemin, 0.6)
+    for yk_ in (30, 60):
+        ax.plot(np.linspace(0, 2 * np.pi, 361), np.full(361, 90 - yk_), color=ince, lw=0.25 * olcek, zorder=1)
+    for az_ in range(0, 360, 30):
+        ax.plot([math.radians(az_)] * 2, [0, 90], color=ince, lw=0.2 * olcek, zorder=1)
+    ax.plot([0, 0], [90, 96], color=renk, lw=1.2 * olcek, clip_on=False, zorder=3)      # kuzey işareti
+    gunler = {}
+    for ay in range(1, 13):
+        t0 = pd.Timestamp(year=yil, month=ay, day=21) - pd.Timedelta(hours=utc_fark)
+        z = pd.date_range(t0, t0 + pd.Timedelta(hours=24), freq="5min")
+        yk, az, _ = gunes_konumu(lat, lon, z)
+        gunler[ay] = (z, yk, az)
+        m = yk > 0
+        vurgu = ay in (3, 6, 12)
+        ax.plot(np.radians(az[m]), 90 - yk[m], color=renk if vurgu else ince, lw=(1.1 if vurgu else 0.45) * olcek,
+                zorder=3 if vurgu else 2, solid_capstyle="round")
+    for saat in range(4, 22):                                    # saat eğrileri (yerel saat)
+        noktalar = []
+        for gun in pd.date_range(f"{yil}-01-01", f"{yil}-12-31", freq="7D"):
+            t = gun + pd.Timedelta(hours=saat - utc_fark)
+            yk, az, _ = gunes_konumu(lat, lon, [t])
+            noktalar.append((math.radians(az[0]), 90 - yk[0], yk[0]))
+        ns = np.array(noktalar)
+        if (ns[:, 2] > 0).sum() < 3:
+            continue
+        rr = np.where(ns[:, 2] > 0, ns[:, 1], np.nan)
+        ax.plot(np.append(ns[:, 0], ns[0, 0]), np.append(rr, rr[0]), color=renk, lw=0.35 * olcek, alpha=0.7, zorder=2)
+    ad = f"{_ck(alan or 'genel', 'poster')}/gunes_yolu_{lat:.2f}_{lon:.2f}_{yil}_{palet if isinstance(palet, str) else 'ozel'}_{format}"
+    _kaydet(fig, ad, zemin, onizleme)
+    _, yk6, _ = gunler[6]
+    _, yk12, _ = gunler[12]
+    print(f"Güneş yörüngesi ({lat:.4f}, {lon:.4f}, {yil}): öğle yüksekliği 21 Haziran {yk6.max():.1f}°, "
+          f"21 Aralık {yk12.max():.1f}° (NOAA). {ad}.png")
+    return ad
+
+
+def yonelim_gulu(alan, yer, dist, kutu=36, palet="kagit", format="kare", alan_orantili=True, onizleme=True):
+    """Sokak yönelim gülü (Boeing 2019): uzunluk ağırlıklı, iki yönlü; düzen göstergesi φ yazdırılır (yazısız görsel)."""
+    zemin, renk = SIRT_PALET[palet] if isinstance(palet, str) else palet
+    f, phi, H0 = _yonelim_dagilim(alan, yer, dist, kutu)
+    gen = 360.0 / kutu
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+    fig = Figure(figsize=(win, hin), facecolor=zemin)
+    r_ = 0.78 * min(win, hin)
+    ax = fig.add_axes([(win - r_) / 2 / win, (hin - r_) / 2 / hin, r_ / win, r_ / hin], projection="polar")
+    ax.set_facecolor(zemin)
+    ax.set_theta_zero_location("N")
+    ax.set_theta_direction(-1)
+    _gul_ciz(ax, f, zemin, renk, alan_orantili)
+    t = fig.text(0.985, 0.012, ATIF, ha="right", va="bottom", fontsize=3.0 * olcek, color=renk, alpha=0.55)
+    t.set_gid("atif")
+    pal = palet if isinstance(palet, str) else "ozel"
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_yonelim_{pal}_{format}"
+    _kaydet(fig, ad, zemin, onizleme)
+    print(f"Sokak yönelimi: düzen φ = {phi:.2f} (0 düzensiz, 1 tam ızgara), entropi {H0:.3f}; "
+          f"en baskın yön {int(np.argmax(f) * gen) % 180}° / {int(np.argmax(f) * gen) % 180 + 180}° "
+          f"(Boeing 2019): {ad}.png")
+    return ad
+
+
+# ---------------------------------------------------------------- iki değişkenli harita (bivariate)
+# Stevens (2015) 3×3 renk matrisi: satır = y tertili (düşük→yüksek), sütun = x tertili.
+IKI_DEGISKEN = {
+    "pembe_mavi": [["#e8e8e8", "#ace4e4", "#5ac8c8"], ["#dfb0d6", "#a5add3", "#5698b9"],
+                   ["#be64ac", "#8c62aa", "#3b4994"]],
+    "kum_mor":    [["#e8e8e8", "#e4d9ac", "#c8b35a"], ["#cbb8d7", "#c8ada0", "#af8e53"],
+                   ["#9972af", "#976b82", "#804d36"]],
+}
+
+
+def iki_degiskenli(hx, x, y, palet="pembe_mavi", format="ig", zemin="#f6f3ee", alan=None, ad=None, onizleme=True):
+    """İki göstergeyi tek haritada (tertil × tertil, 3×3 renk) — yazısız lejant: köşede döndürülmüş renk matrisi.
+
+    hx: altıgen GeoDataFrame (ör. ka.sentez çıktısı) · x, y: sütun adları (ör. 'lst_ort', 'yogunluk_bsf_%')
+    → (hx: '<x>__<y>_sinif' sütunlu, görsel yolu)
+    """
+    from matplotlib.patches import Polygon as _Pg
+    M = IKI_DEGISKEN[palet]
+    d = hx.copy()
+    gecerli = d[x].notna() & d[y].notna()
+    tx = pd.qcut(d.loc[gecerli, x].rank(method="first"), 3, labels=False)
+    ty = pd.qcut(d.loc[gecerli, y].rank(method="first"), 3, labels=False)
+    d.loc[gecerli, "_tx"], d.loc[gecerli, "_ty"] = tx, ty
+    sutun = f"{x}__{y}_sinif"
+    if "_tx" not in d:
+        raise ValueError(f"{x} ve {y} için ortak dolu altıgen yok.")
+    d[sutun] = [f"{int(a) + 1}{int(b) + 1}" if np.isfinite(a) else None for a, b in zip(d["_tx"], d["_ty"])]
+    renkler = [M[int(b)][int(a)] if np.isfinite(a) else zemin for a, b in zip(d["_tx"], d["_ty"])]
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+    fig = Figure(figsize=(win, hin), facecolor=zemin)
+    ax = fig.add_axes([0.04, 0.2, 0.92, 0.76])
+    d.plot(ax=ax, color=renkler, edgecolor=zemin, linewidth=0.6 * olcek)
+    ax.set_aspect("equal")
+    ax.set_axis_off()
+    L = 0.15 * min(win, hin)
+    lx = fig.add_axes([0.05, 0.03, L / win, L / hin])
+    lx.set_axis_off()
+    for i in range(3):
+        for j in range(3):
+            kose = np.array([[j, i], [j + 1, i], [j + 1, i + 1], [j, i + 1]], float)
+            c, s = math.cos(math.radians(45)), math.sin(math.radians(45))
+            kose = (kose - 1.5) @ np.array([[c, s], [-s, c]])
+            lx.add_patch(_Pg(kose, closed=True, facecolor=M[i][j], edgecolor=zemin, lw=0.8))
+    lx.set_xlim(-2.2, 2.2)
+    lx.set_ylim(-2.2, 2.2)
+    lx.set_aspect("equal")
+    fig.text(0.985, 0.01, ATIF, ha="right", va="bottom", fontsize=3.0 * olcek, color="#8a8579").set_gid("atif")
+    hedef = f"{_ck(alan or 'genel', 'poster')}/{ad or ('iki_' + x + '_' + y).replace('%', 'yuzde')}_{palet}_{format}"
+    _kaydet(fig, hedef, zemin, onizleme)
+    r = d[[x, y]].corr(method="spearman").iloc[0, 1]
+    print(f"İki değişkenli harita: {x} (yatay eksen) × {y} (düşey eksen), tertiller; Spearman ρ = {r:+.2f}. "
+          f"Lejant (45° dönük kare): üst köşe ikisi de yüksek, alt köşe ikisi de düşük, sağ köşe yalnız {x}, "
+          f"sol köşe yalnız {y} yüksek. {hedef}.png")
+    return d.drop(columns=["_tx", "_ty"]), hedef
+
+
+# ---------------------------------------------------------------- sokak ağında yürüme mesafesi
+AG_PALET = {"gece": ("#10131a", ["#fff1c1", "#f6b04a", "#d9603b", "#8b2f5a", "#3b2a63"]),
+            "kagit": ("#efe9dc", ["#141317", "#3f3a4d", "#7a6f88", "#b4a9b4", "#d9d0c8"]),
+            "deniz": ("#0f2a36", ["#e9f5db", "#97d3a0", "#3f9f9a", "#2a6f8f", "#244a6b"])}
+
+
+def ag_mesafe(alan, yer, dist, kaynak=None, esikler=(250, 500, 1000, 1500, 2500), palet="gece", format="ig",
+              kenar=0.0, onizleme=True):
+    """Sokak ağında yürüme mesafesi haritası: her sokak parçası kaynağa (varsayılan merkez) ağ mesafesine göre
+    bantlarla renklenir (eşikler MPYY Madde 12 mesafeleriyle uyumlu); yazısız. → poster yolu
+    kaynak: (enlem, boylam) — ör. bir okul, park ya da meydan."""
+    import networkx as nx
+    from scipy.spatial import cKDTree
+    from matplotlib.collections import LineCollection as _LC
+    from matplotlib.colors import ListedColormap, BoundaryNorm
+    zemin, renkler = AG_PALET[palet] if isinstance(palet, str) else palet
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+    k = kenar * min(win, hin)
+    ax_w, ax_h = win - 2 * k, hin - 2 * k
+    x0, x1, y0, y1, crs = _pencere(yer, dist, ax_w / ax_h)
+    G, ids, xy = _ag(alan, yer, dist, crs)
+    from pyproj import Transformer
+    la, lo = kaynak or konum(yer)
+    sx, sy = Transformer.from_crs(4326, crs, always_xy=True).transform(lo, la)
+    kok = ids[int(cKDTree(xy).query([sx, sy])[1])]
+    d = nx.single_source_dijkstra_path_length(G, kok, cutoff=esikler[-1] * 1.2, weight="length")
+    konum_ = dict(zip(ids, map(tuple, xy)))
+    seg, deg = [], []
+    for u, v, veri in G.edges(data=True):
+        g = veri.get("geometry")
+        cz = np.asarray(g.coords) if g is not None else np.array([konum_[u], konum_[v]])
+        du, dv = d.get(u, np.inf), d.get(v, np.inf)
+        if g is not None and np.hypot(*(cz[0] - np.asarray(konum_[u]))) > np.hypot(*(cz[0] - np.asarray(konum_[v]))):
+            du, dv = dv, du                                  # geometri v'den başlıyorsa
+        if not (np.isfinite(du) or np.isfinite(dv)):
+            seg.append(cz)
+            deg.append(np.inf)
+            continue
+        L = np.concatenate([[0], np.cumsum(np.hypot(np.diff(cz[:, 0]), np.diff(cz[:, 1])))])
+        top = max(L[-1], 1e-9)
+        for i in range(len(cz) - 1):                     # parça başına: iki uçtan en kısa varış
+            m = (L[i] + L[i + 1]) / 2
+            seg.append(cz[i:i + 2])
+            deg.append(min(du + m, dv + (top - m)))
+    deg = np.array(deg)
+    fig = Figure(figsize=(win, hin), facecolor=zemin)
+    ax = fig.add_axes([k / win, k / hin, ax_w / win, ax_h / hin])
+    ax.set_facecolor(zemin)
+    ax.set_xlim(x0, x1)
+    ax.set_ylim(y0, y1)
+    ax.set_aspect("equal")
+    ax.set_axis_off()
+    uzak = ~np.isfinite(deg) | (deg > esikler[-1])
+    soluk = _karis(zemin, renkler[-1], 0.35)
+    lc = _LC([s_ for s_, u_ in zip(seg, uzak) if u_], colors=soluk, linewidths=0.35 * olcek, zorder=1)
+    lc.set_gid("erisilemeyen")
+    ax.add_collection(lc)
+    sinir = [0] + list(esikler)
+    cm = ListedColormap(renkler[:len(esikler)])
+    norm = BoundaryNorm(sinir, cm.N)
+    yakin = ~uzak
+    lc = _LC([s_ for s_, u_ in zip(seg, yakin) if u_], array=deg[yakin], cmap=cm, norm=norm,
+             linewidths=0.9 * olcek, capstyle="round", zorder=2)
+    lc.set_gid("mesafe_bantlari")
+    ax.add_collection(lc)
+    ax.plot([sx], [sy], "o", ms=3.2 * olcek, color=renkler[0], mec=zemin, mew=0.6 * olcek, zorder=3)
+    fig.text(1 - (k / win) - 0.012, (k / hin) + 0.008, ATIF, ha="right", va="bottom", fontsize=3.2 * olcek,
+             color=_karis(zemin, renkler[-1], 0.8), alpha=0.85).set_gid("atif")
+    pal = palet if isinstance(palet, str) else "ozel"
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_agmesafe_{la:.4f}_{lo:.4f}_{pal}_{format}"
+    _kaydet(fig, ad, zemin, onizleme)
+    uz = np.array([np.hypot(*(s_[1] - s_[0])) for s_ in seg])
+    print("Ağ üzerinde erişilen sokak uzunluğu (km): " + ", ".join(
+        f"≤{e} m: {uz[np.isfinite(deg) & (deg <= e)].sum() / 1000:.1f}" for e in esikler) + f" → {ad}.png")
+    return ad

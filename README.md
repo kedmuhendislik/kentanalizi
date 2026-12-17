@@ -104,10 +104,25 @@ ka.harita(ALAN, YER, R)
 |---|---|
 | `golge(alan, yer, dist, tarih)` | Bina + arazi gölgesiyle **güneşlenme süresi** (NOAA güneş konumu, ışın yürütme); 21 Mart varsayılan, açık alanlar için BRE 209 (≥ 2 saat, alanın ≥ %50'si) sonucu |
 | `puruzluluk(alan, yer, dist, ruzgar)` | λp, λf (cephe alanı), zd, z0 (Macdonald 1998), Davenport sınıfı; havalandırma koridoru adayları |
-| `kent3d(alan, yer, dist, renk)` | **LoD1 3B kent modeli**: binalar arazi kotuna oturur; telefonda döndürülebilen HTML görüntüleyici + CityJSON 2.0 + OBJ + DXF (kalınlıklı polyline + arazi ağı). Renk: yükseklik / zemin / öncelik / taşkın |
+| `kent3d(alan, yer, dist, renk)` | **LoD1 3B kent modeli**: binalar arazi kotuna oturur; telefonda döndürülebilen HTML görüntüleyici + CityJSON 2.0 + OBJ + DXF (kalınlıklı polyline + arazi ağı). Renk: yükseklik / zemin / öncelik / taşkın / çatı güneşlenmesi |
 | `gorunurluk(alan, yer, dist, gozlemciler)` | Görünürlük (viewshed): gözlemcilerden görülen alan; bir yapının nereden görüldüğü (karşılıklı) |
 | `gunes_konumu(lat, lon, zaman)` | Güneş yükseklik ve azimutu (NREL SPA ile fark < 0,01°) |
 | `denetim()` | Kurulum ve veri uç noktası denetimi (ilk çalıştırmada) |
+
+### Görselleştirme (yazısız, atıf otomatik)
+
+| Fonksiyon | Ne yapar |
+|---|---|
+| `golge_poster(alan, yer, dist, tarih, saat, palet)` | Gölge posteri: binalar + verilen andaki gölgeler (mimari gölge etüdü); paletler maket, kiremit, gece, murekkep, okyanus. `poster(tema="golge")` ile de çağrılır |
+| `golge_animasyon(alan, yer, dist, tarih)` | Gün doğumundan batımına gölge animasyonu (MP4, Reels 9:16), köşede güneş yayı |
+| `sirt_cizgileri(alan, yer, dist, palet)` | Yükselti profillerinden sırt çizgisi posteri (geniş alanda en iyi); `poster(tema="sirt")` |
+| `yonelim_gulu(alan, yer, dist)` / `yonelim_seri({ad: yer})` | Sokak yönelim gülü ve çok yerli karşılaştırma ızgarası (φ düzen göstergesi) |
+| `ag_mesafe(alan, yer, dist, kaynak)` | Sokak ağında yürüme mesafesi bantları (250/500/1000/1500/2500 m; MPYY Madde 12 ile uyumlu) |
+| `gunes_yolu(yer)` | Güneş yörünge diyagramı: 21'lerin gün yolları, gündönümleri, saat eğrileri (analemma) |
+| `iki_degiskenli(hx, x, y)` | İki göstergeli harita (3×3 renk, döndürülmüş kare lejant), ör. yüzey sıcaklığı × bina yoğunluğu |
+| `poster(tema="gunes")` | 21 Mart güneşlenme saati zemini üstünde kent ağı |
+| `kutle(..., gunes=True)` | 3B kütle posterinde zemine düşen gölgeler ve güneşe göre aydınlanan cepheler |
+| `levha(...)` | A2 pafta artık güneşlenme ve gölge panelleriyle (uydusuz durumda da 6 farklı panel) |
 
 ### Sentez ve ürünler
 

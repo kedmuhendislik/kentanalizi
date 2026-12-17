@@ -26,6 +26,9 @@ Kaynak kabul ölçütü: yöntem doğru (yönetmelik/yayınla karşılaştırıl
 | Fay büyüklüğü `faylar` | Wells ve Coppersmith (1994) Tablo 2A | SRL 100 km → Mw 7,40 | birebir | `testler/kiyas_analitik.py` |
 | 3B model `kent3d` | CityJSON 2.0 Solid, OBJ, DXF | avlulu L bina: kapalı kabuk, dışa yönlü, hacim = alan × H; deck.gl 9.4 başsız Chrome görüntüsü | birebir; doku yönü ve binaların zemine oturması görsel olarak doğru | `testler/kiyas_analitik.py` |
 | Görünürlük `gorunurluk` | görüş hattı örneklemesi (hücre merkezi uzaklığı) | düz zemin + 10 m duvar: hedef tepesi D ≤ (h − hg)·D_duvar/(H − hg) | 68 / 68,2 m (1 m ızgara) | `testler/kiyas_analitik.py` |
+| Güneş yörüngesi `gunes_yolu` | NOAA | 21 Haziran / 21 Aralık öğle yüksekliği = 90 − φ ± 23,44° (Batman) | 75,56° / 28,68° birebir | `testler/kiyas_analitik.py` |
+| Ağ mesafesi `ag_mesafe` | Dijkstra (networkx), kesişimlerde düğümlenmiş ağ | 100 m ızgara: r = 500 m içinde sokak uzunluğu 4r²/a = 10 km | 10,0 km | `testler/uctan_uca.py` |
+| Görsel ürünler | gölge posteri, animasyon, sırt çizgileri, yönelim gülü, iki değişkenli harita, A2 levha | sentetik kentte görsel denetim: gölge yönü sabah KB, öğleden sonra KD (21 Aralık); SVG katman adları | uyumlu | `testler/uctan_uca.py` |
 
 ---
 

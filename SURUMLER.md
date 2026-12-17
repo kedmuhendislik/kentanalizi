@@ -1,5 +1,20 @@
 # Sürümler
 
+## 0.25.0 — görselleştirme
+- `golge_poster()`: vektörel gölgeler (ayak izi + güneşin tersine kaydırılmış ayak izinin dışbükey zarfı), beş palet
+  (maket, kiremit, gece, mürekkep, okyanus); `poster(tema="golge")`.
+- `golge_animasyon()`: gün boyu gölge animasyonu, MP4 H.264 (ffmpeg yoksa GIF), 2× çizimle kenar yumuşatma, güneş yayı.
+- `sirt_cizgileri()`: yükselti profillerinden örtmeli sırt çizgisi posteri; `poster(tema="sirt")`.
+- `yonelim_gulu()`, `yonelim_seri()`: sokak yönelim gülü ve çok yerli ızgara (Boeing 2019 φ).
+- `gunes_yolu()`: güneş yörünge diyagramı (gündönümleri, ekinoks, saat analemmaları).
+- `iki_degiskenli()`: tertil × tertil iki değişkenli harita, döndürülmüş kare lejant (Stevens 2015 paletleri).
+- `ag_mesafe()`: sokak ağında yürüme mesafesi bantları. Yedek ağ kurulumu artık çizgileri kesişimlerden düğümlüyor
+  (düğümsüz yol verisinde `erisim()` ağı kopuk kalıyordu).
+- `poster(tema="gunes")`; `kutle(gunes=...)` zemin gölgeleri ve güneşe göre cephe aydınlatması; `levha()` güneşlenme
+  ve gölge panelleri (uydusuz durumda tekrar eden panel yok); `kent3d(renk="gunes")` çatı güneşlenmesi.
+- Testler: analitik 45/45 (gündönümü öğle yükseklikleri eklendi), uçtan uca 84/84 (ızgarada 500 m ağ mesafesi
+  içindeki sokak uzunluğu = 4r²/a = 10 km).
+
 ## 0.24.0 — TBDY spektrumu, aktif faylar ve 3B analizler
 - `tasarim_spektrumu()`: TBDY 2018 Tablo 2.1/2.2 (doğrusal enterpolasyon, uçlarda sabit), SDS/SD1, TA/TB/TL,
   yatay (Denk. 2.2), düşey (Denk. 2.5–2.6, T ≤ TLD) ve yerdeğiştirme (Denk. 2.4) spektrumu, DTS (Tablo 3.2); ZF için
