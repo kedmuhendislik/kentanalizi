@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.23.0"
+SURUM = "0.24.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -1525,7 +1525,8 @@ def _gorsel_html(yol, gen=900):
 
 
 def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=None,
-          SDS=None, Mw=7.5, vs30_olcum=False, kapsam="temel", uydu=True, senaryo_m=2.0):
+          SDS=None, Mw=7.5, vs30_olcum=False, kapsam="temel", uydu=True, senaryo_m=2.0, Ss=None, S1=None,
+          zemin_sinifi=None):
     """Tüm analizleri tek, bağımsız HTML raporda toplar → cikti/<alan>/rapor/.
 
     Bölümler: alan özeti, veri uyarıları, topografya, bölgesel jeolojik bağlam,
@@ -1588,6 +1589,17 @@ def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=
         except Exception:
             pass
         b.append(("4c. Sondaj verisi (SPT, TBDY 2018)", icerik))
+        if Ss is not None and S1 is not None and zemin_sinifi:
+            sp, t, h = _yakala(lambda: tasarim_spektrumu(Ss, S1, zemin_sinifi, alan=alan, onizleme=False))
+            icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
+            if sp is not None:
+                icerik += _tablo_html(sp[0].to_frame("değer"))
+                g_ = f"{CIKTI}/{alan}/tablo/{alan}_spektrum_dd2_{str(zemin_sinifi).upper()}.png"
+                if os.path.exists(g_):
+                    icerik += _gorsel_html(g_, 900)
+                if SDS is None:
+                    SDS = float(sp[0]["SDS"])
+            b.append(("4c-1. TBDY 2018 tasarım spektrumu (DD-2)", icerik))
         if SDS is not None:
             sv, t, h = _yakala(lambda: sivilasma(alan, SDS=SDS, Mw=Mw, grafik=False))
             icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
@@ -2389,12 +2401,13 @@ def _lpi_sinif(v):
 
 
 def sivilasma(alan=None, SDS=None, Mw=7.5, veri=None, yass_m=None, gamma=18.5, gamma_doygun=None,
-              dts=None, pga_g=None, vs_profil=None, grafik=True, sistem=None):
+              dts=None, pga_g=None, vs_profil=None, grafik=True, sistem=None, Ss=None, zemin_sinifi=None):
     """Zemin sıvılaşması tetiklenme değerlendirmesi — TBDY 2018 16.6 ve Ek 16B (SPT) + Andrus ve Stokoe (Vs).
 
     alan: veri/<alan>/<alan>_sondaj.csv okunur (sondaj şablonu + isteğe bağlı IDI, PI, kil_yuzde, gamma, Vs)
     veri: alan yerine DataFrame ya da CSV/Excel yolu
-    SDS: kısa periyot tasarım spektral ivme katsayısı (AFAD TDTH, DD-2) — zorunlu
+    SDS: kısa periyot tasarım spektral ivme katsayısı (AFAD TDTH, DD-2) — ya da Ss + zemin_sinifi verin:
+         SDS = Ss·Fs (TBDY Tablo 2.1, doğrusal enterpolasyon)
     Mw: tasarım depremi moment büyüklüğü (varsayılan 7,5: CM ≈ 1, güvenli yanda)
     yass_m: CSV'de yass_m yoksa kullanılacak yeraltı suyu derinliği
     gamma / gamma_doygun: birim hacim ağırlık kN/m³ (satırda gamma varsa o kullanılır; doygun verilmezse gamma)
@@ -2403,9 +2416,15 @@ def sivilasma(alan=None, SDS=None, Mw=7.5, veri=None, yass_m=None, gamma=18.5, g
     vs_profil: MASW profili [(üst_m, alt_m, Vs), ...] — satırda Vs yoksa derinliğe göre atanır
     → (deneyler, kuyular) DataFrame'leri; alan verilirse tablo/ klasörüne CSV ve FS–derinlik grafiği yazılır.
     """
+    if SDS is None and Ss is not None:
+        if zemin_sinifi is None:
+            raise ValueError("Ss ile birlikte zemin_sinifi (ZA–ZE) verin: SDS = Ss·Fs (TBDY 2018 Tablo 2.1).")
+        fs_, _ = zemin_katsayilari(Ss, None, zemin_sinifi)
+        SDS = Ss * fs_
+        print(f"SDS = Ss·Fs = {Ss}·{fs_:.3f} = {SDS:.3f} (TBDY 2018 Tablo 2.1, {str(zemin_sinifi).upper()})")
     if SDS is None:
-        raise ValueError("SDS gerekli: AFAD TDTH (tdth.afad.gov.tr) → koordinat, DD-2, zemin sınıfı → SDS. "
-                         "Örnek: ka.sivilasma('batman', SDS=0.485, Mw=7.5)")
+        raise ValueError("SDS gerekli: AFAD TDTH (tdth.afad.gov.tr) → koordinat, DD-2, zemin sınıfı → SDS; "
+                         "ya da Ss ve zemin_sinifi. Örnek: ka.sivilasma('batman', Ss=0.868, zemin_sinifi='ZD')")
     if veri is None:
         if alan is None:
             raise ValueError("alan ya da veri verin.")
@@ -4439,7 +4458,12 @@ REHBER = {
            "havalandırma koridoru.", "Oke (1988) kanyon geometrisi; Gi*"),
     "R7": ("Yamaç yapılaşması", "Eğim ≥ 15° alanda yapı var: şev duraylılığı, yüzey drenajı ve kazı-dolgu denetimi.",
            "ÇŞB 2015 Esaslar ÖA-2.1"),
+    "R8": ("Aktif fay yakını", "Aktif fay izine 1 km'den yakın ve yerleşik: fay zonu (hendek/jeofizik) etüdü; fay "
+           "konumu kesinleşmeden yoğunluk artışı ve kritik yapı kararı verilmemeli.", "GEM GAF-DB (Styron ve Pagani 2020)"),
+    "R9": ("Güneşlenme yetersizliği", "21 Mart'ta açık zeminin yarısından azı ≥ 2 saat güneş alıyor: yeni yapılarda "
+           "yükseklik/aralık denetimi, oyun alanı ve yeşil alanın güneşli kesime alınması.", "BRE 209 (2022) açık alan ölçütü"),
 }
+FAY_ESIK_KM = 1.0
 
 
 def _kat_sinif(kat):
@@ -4447,11 +4471,12 @@ def _kat_sinif(kat):
 
 
 def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=True, SDS=None, Mw=7.5,
-           onizleme=True):
+           onizleme=True, fay=True, gunes=True):
     """Zemin, su, topoğrafya ve kentsel üst yapıyı altıgen ızgarada birleştirir.
 
     → (altıgenler, öncelik matrisi, rehber kararları); bulgular ve tablolar tablo/ klasörüne yazılır.
     senaryo_m: taşkın senaryosu (kanal seviyesi yükselmesi, m) · SDS verilirse sondajlardan LPI eklenir
+    fay: GEM aktif fay uzaklığı · gunes: 21 Mart güneşlenmesi (BRE 209) ve kentsel pürüzlülük (z0) eklenir
     """
     kare, crs = _kare_m(yer, dist)
     durum = {}
@@ -4513,6 +4538,27 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
                 kes = gpd.overlay(o[o["oncelik"] == seviye][["geometry"]], hx[["hex_no", "geometry"]], how="intersection")
                 if len(kes):
                     hx.loc[hx["hex_no"].isin(kes["hex_no"]), "cokme"] = seviye
+    # aktif fay yakınlığı (GEM)
+    fy = dene("aktif fay", lambda: faylar(alan, yer, dist, onizleme=False)) if fay else None
+    if fy is not None and len(fy):
+        gs = fy.to_crs(crs).geometry
+        birlesik = gs.union_all() if hasattr(gs, "union_all") else gs.unary_union
+        hx["fay_km"] = (hx.geometry.representative_point().distance(birlesik) / 1000).round(2)
+    # 3B: güneşlenme (21 Mart) ve pürüzlülük
+    if gunes:
+        gr = dene("güneşlenme", lambda: golge(alan, yer, dist, res=max(4, int(round(dist / 250))), onizleme=False))
+        if gr is not None:
+            k_ = gr[0]
+            pay = np.where(k_.acik, (k_.dizi >= 2.0).astype("float32"), np.nan)
+            hx = _zonal(hx, Katman("g", pay, k_.transform, k_.crs), "gunes_2saat_pay", "ort")
+        pz = dene("pürüzlülük", lambda: puruzluluk(alan, yer, dist, boyut, onizleme=False))
+        if pz is not None and "z0_m" in pz:
+            pn = pz[["z0_m", "lambda_f", "geometry"]].copy()
+            pn["geometry"] = pz.representative_point()
+            j = gpd.sjoin(pn, hx[["hex_no", "geometry"]], predicate="within")
+            j = j[~j.index.duplicated()]
+            hx["z0_m"] = hx["hex_no"].map(j.set_index("hex_no")["z0_m"])
+            hx["lambda_f"] = hx["hex_no"].map(j.set_index("hex_no")["lambda_f"])
     # nüfus, yeşil alan
     try:
         na, ntr, _ = nufus(alan, yer, dist)
@@ -4562,8 +4608,10 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
     t_sivi = np.select([lpi > 15, lpi > 5, lpi > 0, zs.isin(["ZD", "ZE"]) & (yass <= 20)], [3, 2, 1, 1], 0)
     ck = sut("cokme", None)
     t_cokme = np.select([ck == "yüksek", ck == "orta"], [3, 2], 0)
+    t_fay = np.where(sut("fay_km") <= FAY_ESIK_KM, 2, 0)
     hx["t_egim"], hx["t_taskin"], hx["t_zemin"], hx["t_sivilasma"], hx["t_cokme"] = t_egim, t_taskin, t_zemin, t_sivi, t_cokme
-    T = hx[["t_egim", "t_taskin", "t_zemin", "t_sivilasma", "t_cokme"]]
+    hx["t_fay"] = t_fay
+    T = hx[["t_egim", "t_taskin", "t_zemin", "t_sivilasma", "t_cokme", "t_fay"]]
     hx["tehlike"] = T.max(axis=1)
     hx["tetik_sayisi"] = (T >= 2).sum(axis=1)
     etiket = []
@@ -4581,6 +4629,8 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
             e.append("ÖA-3/UOA-3 taşkın")
         if r.t_zemin == 2:
             e.append("yumuşak zemin (ZE)")
+        if r.t_fay >= 2:
+            e.append("aktif fay yakını (fay zonu etüdü)")
         etiket.append("; ".join(e) if e else "UA adayı (gösterge yok)")
     hx["on_uygunluk"] = etiket
     # maruziyet
@@ -4616,6 +4666,10 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
             k.append("R6")
         if r.t_egim >= 2 and sut("bina", 0).fillna(0).at[i] > 0:
             k.append("R7")
+        if r.t_fay >= 2 and r.maruziyet > 0:
+            k.append("R8")
+        if r.maruziyet > 0 and sut("gunes_2saat_pay").at[i] < 0.5:
+            k.append("R9")
         hx.at[i, "rehber"] = ", ".join(k)
         for kod in k:
             kararlar.append({"hex_no": r.hex_no, "kod": kod, "karar": REHBER[kod][0], "oncelik": hx.at[i, "oncelik"],
@@ -4647,6 +4701,18 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
         if dk is not None:
             be = _ornekle(ek, xs, ys_, "nearest")
             bulgular.append(f"{int((be >= 15).sum())} bina eğimi ≥ 15° hücrede.")
+    if "fay_km" in hx:
+        en = fy.iloc[0]
+        bulgular.append(f"En yakın aktif fay izi merkezden {en['uzaklik_km']:.1f} km ({en['kayma_turu']}, "
+                        f"{en['uzunluk_km']:.0f} km, Mw≈{en['Mw_wc94']:.1f}); {int((hx['fay_km'] <= FAY_ESIK_KM).sum())} "
+                        f"altıgen {FAY_ESIK_KM:g} km bandında.")
+    if "gunes_2saat_pay" in hx:
+        dolu_ = hx[hx["maruziyet"] > 0]
+        bulgular.append(f"21 Mart'ta açık zeminin yarısından azı ≥ 2 saat güneş alan yerleşik altıgen: "
+                        f"{int((dolu_['gunes_2saat_pay'] < 0.5).sum())} / {len(dolu_)} (BRE 209).")
+    if "z0_m" in hx:
+        bulgular.append(f"Pürüz uzunluğu z0 medyanı {hx['z0_m'].median():.2f} m; z0 ≤ 0,25 m (havalandırma koridoru "
+                        f"adayı) {int((hx['z0_m'] <= 0.25).sum())} altıgen.")
     if "lst_ort" in hx and "ndvi_ort" in hx:
         from scipy.stats import spearmanr
         m = hx[["lst_ort", "ndvi_ort", "yogunluk_bsf_%"]].dropna() if "yogunluk_bsf_%" in hx else hx[["lst_ort", "ndvi_ort"]].dropna()
@@ -5089,7 +5155,906 @@ def _rapor_tam(b, alan, yer, dist, boyut, uydu, senaryo_m, SDS, Mw):
               gorsel=f"{r_}/{alan}_{dist}_lcz.png", tablo=lambda x: x[1])
     bolum("11. Donatı erişimi (MPYY Madde 12; UNA)", erisim, alan, yer, dist, boyut=boyut, onizleme=False,
           tablo=lambda x: x[0])
+    bolum("11b. Aktif faylar (GEM; Wells ve Coppersmith 1994)", faylar, alan, yer, dist, onizleme=False,
+          tablo=lambda x: x.drop(columns="geometry").head(10))
+    bolum("11c. Güneşlenme, 21 Mart (BRE 209)", golge, alan, yer, dist, onizleme=False,
+          gorsel=f"{r_}/{alan}_{dist}_gunes_0321.png", tablo=lambda x: x[1])
+    bolum("11d. Kentsel pürüzlülük ve havalandırma (Macdonald 1998)", puruzluluk, alan, yer, dist, boyut,
+          onizleme=False, gorsel=f"{r_}/{alan}_{dist}_z0.png")
+    bolum("11e. 3B kent modeli (LoD1: HTML, CityJSON, OBJ, DXF)", kent3d, alan, yer, dist, onizleme=False)
+    bolum("11f. Görünürlük (merkezden, göz 1,7 m)", gorunurluk, alan, yer, dist, res=max(4, int(round(dist / 200))),
+          onizleme=False, gorsel=f"{r_}/{alan}_{dist}_gorunurluk.png")
     sz = bolum("12. Sentez: tehlike × maruziyet ve kentsel rehber", sentez, alan, yer, dist, boyut, senaryo_m, uydu,
                SDS=SDS, Mw=Mw, onizleme=False, gorsel=f"{r_}/{alan}_{dist}_oncelik.png", tablo=lambda x: x[1].reset_index())
     if sz is not None and len(sz[2]):
         b.append(("12b. Rehber kararları (altıgen bazında)", _tablo_html(sz[2][["hex_no", "kod", "karar", "oncelik", "nufus", "dayanak"]], 60)))
+
+
+# ================================================================ 0.24.0
+# ---------------------------------------------------------------- TBDY 2018 tasarım spektrumu
+# TBDY 2018 2.3.2 (Denk. 2.1 SDS = SS·FS, SD1 = S1·F1), 2.3.3 (Tablo 2.1–2.2; ara değerlerde doğrusal enterpolasyon),
+# 2.3.4 (Denk. 2.2 yatay, 2.3 köşe periyotları, TL = 6 s, Denk. 2.4 yerdeğiştirme), 2.3.5 (Denk. 2.5–2.6 düşey),
+# Tablo 3.2 (DTS, DD-2 SDS ile). Tablo uçlarında değer sabit tutulur (SS ≤ 0,25 ve SS ≥ 1,50 sütunları).
+TBDY_SS = (0.25, 0.50, 0.75, 1.00, 1.25, 1.50)
+TBDY_S1 = (0.10, 0.20, 0.30, 0.40, 0.50, 0.60)
+TBDY_FS = {"ZA": (0.8,) * 6, "ZB": (0.9,) * 6, "ZC": (1.3, 1.3, 1.2, 1.2, 1.2, 1.2),
+           "ZD": (1.6, 1.4, 1.2, 1.1, 1.0, 1.0), "ZE": (2.4, 1.7, 1.3, 1.1, 0.9, 0.8)}
+TBDY_F1 = {"ZA": (0.8,) * 6, "ZB": (0.8,) * 6, "ZC": (1.5, 1.5, 1.5, 1.5, 1.5, 1.4),
+           "ZD": (2.4, 2.2, 2.0, 1.9, 1.8, 1.7), "ZE": (4.2, 3.3, 2.8, 2.4, 2.2, 2.0)}
+SPEKTRUM_KAYNAK = "TBDY 2018 Madde 2.3.2–2.3.5 (Denk. 2.1–2.6, Tablo 2.1–2.2) ve Tablo 3.2"
+
+
+def zemin_katsayilari(Ss, S1, zemin):
+    """TBDY 2018 Tablo 2.1 / 2.2 yerel zemin etki katsayıları (doğrusal enterpolasyon) → (FS, F1)."""
+    z = str(zemin).upper().strip()
+    if z == "ZF":
+        raise ValueError("ZF: tablo katsayısı yok; sahaya özel zemin davranış analizi gerekir (TBDY 2.3.3.2, 16.5).")
+    if z not in TBDY_FS:
+        raise ValueError(f"Yerel zemin sınıfı ZA–ZE olmalı (verilen: {zemin}).")
+    fs = float(np.interp(Ss, TBDY_SS, TBDY_FS[z]))
+    f1 = float(np.interp(S1, TBDY_S1, TBDY_F1[z])) if S1 is not None else float("nan")
+    return fs, f1
+
+
+def deprem_tasarim_sinifi(SDS_dd2, bks=2):
+    """TBDY 2018 Tablo 3.2: DD-2 SDS ve bina kullanım sınıfı → DTS."""
+    for sinir, a, b in ((0.33, "4a", "4"), (0.50, "3a", "3"), (0.75, "2a", "2"), (float("inf"), "1a", "1")):
+        if SDS_dd2 < sinir:
+            return a if int(bks) == 1 else b
+
+
+def spektrum_ordinat(T, SDS, SD1, TL=6.0):
+    """Yatay Sae(T) [g], düşey SaeD(T) [g] (T ≤ TLD) ve yatay yerdeğiştirme Sde(T) [m] (TBDY Denk. 2.2, 2.4, 2.5)."""
+    T = np.asarray(T, dtype=float)
+    TA, TB = 0.2 * SD1 / SDS, SD1 / SDS
+    Tg = np.maximum(T, 1e-9)
+    Sae = np.select([T <= TA, T <= TB, T <= TL], [(0.4 + 0.6 * T / TA) * SDS, np.full_like(T, SDS), SD1 / Tg],
+                    SD1 * TL / Tg ** 2)
+    TAD, TBD, TLD = TA / 3, TB / 3, TL / 2
+    SaeD = np.select([T <= TAD, T <= TBD, T <= TLD],
+                     [(0.32 + 0.48 * T / TAD) * SDS, np.full_like(T, 0.8 * SDS), 0.8 * SDS * TBD / Tg], np.nan)
+    Sde = T ** 2 / (4 * math.pi ** 2) * 9.81 * Sae
+    return Sae, SaeD, Sde
+
+
+def tasarim_spektrumu(Ss, S1, zemin, bks=2, duzey="DD-2", TL=6.0, Tmaks=6.0, alan=None, grafik=True, onizleme=True):
+    """TBDY 2018 yatay ve düşey elastik tasarım spektrumu.
+
+    Ss, S1: AFAD TDTH harita spektral ivme katsayıları (seçilen deprem yer hareketi düzeyi için)
+    zemin: yerel zemin sınıfı ZA–ZE (ZF → sahaya özel analiz) · bks: bina kullanım sınıfı (DTS yalnız DD-2'de)
+    → (parametreler: Series, spektrum: DataFrame T_s / Sae_g / SaeD_g / Sde_m); alan verilirse CSV + grafik yazılır.
+    """
+    fs, f1 = zemin_katsayilari(Ss, S1, zemin)
+    SDS, SD1 = Ss * fs, S1 * f1
+    TA, TB = 0.2 * SD1 / SDS, SD1 / SDS
+    p = pd.Series({"duzey": duzey, "zemin": str(zemin).upper(), "Ss": Ss, "S1": S1, "Fs": fs, "F1": f1,
+                   "SDS": SDS, "SD1": SD1, "TA": TA, "TB": TB, "TL": TL, "TAD": TA / 3, "TBD": TB / 3, "TLD": TL / 2,
+                   "PGA_tahmini_g": 0.4 * SDS,
+                   "DTS": deprem_tasarim_sinifi(SDS, bks) if str(duzey).upper() == "DD-2" else None})
+    T = np.unique(np.concatenate([np.linspace(0, Tmaks, 601), [TA, TB, TA / 3, TB / 3, min(TL, Tmaks), TL / 2]]))
+    Sae, SaeD, Sde = spektrum_ordinat(T, SDS, SD1, TL)
+    sp = pd.DataFrame({"T_s": T, "Sae_g": Sae.round(4), "SaeD_g": SaeD.round(4), "Sde_m": Sde.round(4)})
+    print(f"TBDY 2018 tasarım spektrumu ({duzey}, {p['zemin']}): Fs = {fs:.3f}, F1 = {f1:.3f} → SDS = {SDS:.3f}, "
+          f"SD1 = {SD1:.3f} | TA = {TA:.3f} s, TB = {TB:.3f} s, TL = {TL:g} s | düşey: TAD = {TA / 3:.3f}, "
+          f"TBD = {TB / 3:.3f}, TLD = {TL / 2:g} s" + (f" | DTS = {p['DTS']} (BKS={bks})" if p["DTS"] else ""))
+    print("  Kaynak:", SPEKTRUM_KAYNAK, "· 0,4·SDS sıvılaşmada amax olarak kullanılır (TBDY 16B).")
+    if alan:
+        d = _ck(alan, "tablo")
+        ad = f"{alan}_spektrum_{str(duzey).replace('-', '').lower()}_{p['zemin']}"
+        sp.to_csv(f"{d}/{ad}.csv", index=False, encoding="utf-8-sig")
+        p.to_frame("deger").to_csv(f"{d}/{ad}_parametre.csv", encoding="utf-8-sig")
+        if grafik:
+            fig = Figure(figsize=(6.4, 3.6), facecolor="white")
+            ax = fig.add_axes([0.1, 0.15, 0.86, 0.78])
+            ax.plot(T, Sae, color="#141414", lw=1.4, label="Yatay Sae(T)")
+            ax.plot(T, SaeD, color="#d7263d", lw=1.1, ls="--", label="Düşey SaeD(T)")
+            for t_, ad_ in ((TA, "TA"), (TB, "TB")):
+                ax.axvline(t_, color="#999", lw=0.5, ls=":")
+                ax.text(t_, SDS * 1.04, ad_, fontsize=7, ha="center", color="#555")
+            ax.set_xlim(0, Tmaks)
+            ax.set_ylim(0, SDS * 1.15)
+            ax.set_xlabel("T (s)", fontsize=8)
+            ax.set_ylabel("Spektral ivme (g)", fontsize=8)
+            ax.tick_params(labelsize=7)
+            ax.legend(fontsize=7, frameon=False)
+            for s in ("top", "right"):
+                ax.spines[s].set_visible(False)
+            hedef = f"{d}/{ad}.png"
+            fig.savefig(hedef, dpi=180)
+            if onizleme:
+                _onizle(hedef, 560)
+    return p, sp
+
+
+# ---------------------------------------------------------------- aktif faylar (GEM Global Active Faults)
+# Styron ve Pagani (2020), Earthquake Spectra 36(1_suppl):160–180; veri CC BY-SA. Özellikler "(tercih,min,maks)"
+# biçiminde metin demetidir. Mw: Wells ve Coppersmith (1994) BSSA 84(4), Tablo 2A, yüzey kırığı uzunluğu (SRL, km):
+# doğrultu atımlı 5,16 + 1,12·log SRL; ters 5,00 + 1,22·log SRL; normal 4,86 + 1,32·log SRL; tümü 5,08 + 1,16·log SRL.
+GEM_FAY_URL = ("https://raw.githubusercontent.com/GEMScienceTools/gem-global-active-faults/master/geojson/"
+               "gem_active_faults_harmonized.geojson")
+FAY_ATIF = "Aktif faylar: GEM Global Active Faults Database (Styron ve Pagani 2020), CC BY-SA"
+FAY_NOT = ("GEM fay izleri farklı ölçekli bölgesel derlemelerden gelir; konum belirsizliği yüzlerce metreden birkaç "
+           "kilometreye çıkabilir. Mw, izin tamamının tek seferde kırıldığı varsayımıyla Wells ve Coppersmith (1994) "
+           "bağıntısından hesaplanan senaryo büyüklüğüdür; çok segmentli kırılma daha büyük olabilir. Tasarım yükü için "
+           "AFAD TDTH esastır; fay yakınlığı yalnız 'fay zonu etüdü gerekir' göstergesidir.")
+WC94 = {"SS": (5.16, 1.12), "R": (5.00, 1.22), "N": (4.86, 1.32), "ALL": (5.08, 1.16)}
+
+
+def _demet(s):
+    """GEM '(tercih,min,maks)' metnini ilk sayıya çevirir."""
+    if s is None or (isinstance(s, float) and np.isnan(s)):
+        return np.nan
+    parcalar = [p.strip() for p in str(s).strip("()").split(",")]
+    for p in parcalar:
+        try:
+            return float(p)
+        except ValueError:
+            continue
+    return np.nan
+
+
+def _wc_tur(tur):
+    t = str(tur or "").lower().split("-")[0].split("_")[0]
+    if t in ("dextral", "sinistral", "strike", "strike slip"):
+        return "SS"
+    if t in ("reverse", "thrust", "blind"):
+        return "R"
+    if t in ("normal",):
+        return "N"
+    return "ALL"
+
+
+def mw_wells_coppersmith(srl_km, tur="ALL"):
+    """Wells ve Coppersmith (1994) moment büyüklüğü — yüzey kırığı uzunluğundan (km)."""
+    a, b = WC94.get(tur, WC94["ALL"])
+    return a + b * np.log10(np.maximum(np.asarray(srl_km, dtype=float), 1e-3))
+
+
+def _gem_faylar():
+    yol = f"{KURESEL}/gem_aktif_faylar.geojson"
+    if not os.path.exists(yol):
+        import requests
+        os.makedirs(KURESEL, exist_ok=True)
+        r = requests.get(GEM_FAY_URL, timeout=180)
+        r.raise_for_status()
+        with open(yol, "wb") as f:
+            f.write(r.content)
+    return gpd.read_file(yol)
+
+
+def faylar(alan, yer, dist, yaricap_km=150, onizleme=True):
+    """Çalışma alanı çevresindeki aktif faylar (GEM) → GeoDataFrame (metrik CRS).
+
+    Sütunlar: ad, kayma_turu, kayma_hizi_mm_yil, egim, uzunluk_km, Mw_wc94, uzaklik_km (çalışma merkezine en kısa)
+    Çıktılar: qgis/<alan>_faylar.geojson, tablo/<alan>_faylar.csv
+    """
+    lat, lon = konum(yer)
+    crs = _metrik_crs(lat, lon)
+    g = _gem_faylar()
+    merkez = gpd.GeoSeries(gpd.points_from_xy([lon], [lat]), crs=4326)
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        kaba = merkez.buffer(1.2 * yaricap_km / (111.0 * max(math.cos(math.radians(lat)), 0.2))).iloc[0]
+    g = g[g.intersects(kaba)].copy()
+    if not len(g):
+        print(f"{yaricap_km} km içinde GEM kataloğunda aktif fay yok.")
+        return gpd.GeoDataFrame(geometry=[], crs=crs)
+    g = g.to_crs(crs)
+    m = merkez.to_crs(crs).iloc[0]
+    g["uzaklik_km"] = (g.distance(m) / 1000).round(2)
+    g = g[g["uzaklik_km"] <= yaricap_km].copy()
+    g["uzunluk_km"] = (g.length / 1000).round(1)
+    g["kayma_turu"] = g.get("slip_type")
+    g["kayma_hizi_mm_yil"] = g.get("net_slip_rate").map(_demet) if "net_slip_rate" in g else np.nan
+    g["egim"] = g.get("average_dip").map(_demet) if "average_dip" in g else np.nan
+    g["wc_tur"] = g["kayma_turu"].map(_wc_tur)
+    g["Mw_wc94"] = [round(float(mw_wells_coppersmith(L, t)), 1) for L, t in zip(g["uzunluk_km"], g["wc_tur"])]
+    g["ad"] = g.get("name").fillna("") if "name" in g else ""
+    g["katalog"] = g.get("catalog_name")
+    sut = ["ad", "katalog", "kayma_turu", "kayma_hizi_mm_yil", "egim", "uzunluk_km", "Mw_wc94", "uzaklik_km"]
+    g = g[sut + ["geometry"]].sort_values("uzaklik_km").reset_index(drop=True)
+    g.to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{alan}_faylar.geojson", driver="GeoJSON")
+    g.drop(columns="geometry").to_csv(f"{_ck(alan, 'tablo')}/{alan}_faylar.csv", index=False, encoding="utf-8-sig")
+    print(f"Aktif faylar (GEM, {yaricap_km} km): {len(g)} iz; en yakın {g['uzaklik_km'].iloc[0]:.1f} km "
+          f"({g['kayma_turu'].iloc[0]}, {g['uzunluk_km'].iloc[0]:.0f} km, Mw≈{g['Mw_wc94'].iloc[0]:.1f}).")
+    print(g.drop(columns="geometry").head(8).to_string(index=False))
+    print("⚠", FAY_NOT)
+    if onizleme:
+        try:
+            from IPython.display import display
+            display(fay_harita(g, yer))
+        except Exception:
+            pass
+    return g
+
+
+FAY_RENK = {"SS": "#1f4e79", "R": "#d7263d", "N": "#2e8b57", "ALL": "#555555"}
+
+
+def fay_harita(fay, yer):
+    """Aktif fay izleri (renk: kayma türü) ve çalışma merkezi."""
+    lat, lon = konum(yer)
+    m = folium.Map(location=[lat, lon], zoom_start=8, tiles=None)
+    folium.TileLayer("CartoDB positron", attr="© OpenStreetMap katkıcıları © CARTO · " + FAY_ATIF).add_to(m)
+    for r in fay.to_crs(4326).itertuples():
+        folium.GeoJson(r.geometry.__geo_interface__, style_function=lambda _, c=FAY_RENK[_wc_tur(r.kayma_turu)]: {
+            "color": c, "weight": 2.5}, tooltip=f"{r.kayma_turu} · {r.uzunluk_km} km · Mw≈{r.Mw_wc94} · "
+                                                f"{r.uzaklik_km} km").add_to(m)
+    folium.CircleMarker([lat, lon], radius=5, color="#141414", fill=True).add_to(m)
+    return m
+
+
+# ---------------------------------------------------------------- 3B: güneş konumu, gölge ve güneşlenme
+GUNES_NOT = ("Doğrudan güneş; ağaç, bulut ve yansıma yok. Binalar OSM yükseklik/kat bilgisiyle (yoksa taban alanından "
+             "tahminle) prizma olarak girer; arazi 30 m yüzey modelinin morfolojik açılımıyla (bina tümsekleri "
+             "süzülmüş) yaklaşık zemin modelidir. Kare kenarından dışarıdaki engeller hesaba girmez. BRE 209 (2022): "
+             "bir bahçe ya da açık alanın en az yarısı 21 Mart'ta 2 saat ya da daha fazla güneş almalı.")
+
+
+def gunes_konumu(lat, lon, zaman):
+    """NOAA güneş konumu algoritması (Meeus 1998) → (yükseklik açısı °, azimut ° kuzeyden saat yönünde, deklinasyon °).
+
+    zaman: UTC zaman damgaları (DatetimeIndex ya da liste). Atmosferik kırılma düzeltmesi yapılmaz (5° üstünde < 0,2°).
+    """
+    t = pd.DatetimeIndex(zaman)
+    t = t.tz_localize("UTC") if t.tz is None else t.tz_convert("UTC")
+    jd = t.to_julian_date().to_numpy()
+    jc = (jd - 2451545.0) / 36525.0
+    L0 = np.mod(280.46646 + jc * (36000.76983 + jc * 0.0003032), 360.0)
+    M = np.radians(357.52911 + jc * (35999.05029 - 0.0001537 * jc))
+    e = 0.016708634 - jc * (0.000042037 + 0.0000001267 * jc)
+    C = (np.sin(M) * (1.914602 - jc * (0.004817 + 0.000014 * jc)) + np.sin(2 * M) * (0.019993 - 0.000101 * jc)
+         + np.sin(3 * M) * 0.000289)
+    om = np.radians(125.04 - 1934.136 * jc)
+    lam = np.radians(L0 + C - 0.00569 - 0.00478 * np.sin(om))
+    eps0 = 23 + (26 + (21.448 - jc * (46.815 + jc * (0.00059 - jc * 0.001813))) / 60) / 60
+    eps = np.radians(eps0 + 0.00256 * np.cos(om))
+    dek = np.arcsin(np.sin(eps) * np.sin(lam))
+    y = np.tan(eps / 2) ** 2
+    L0r = np.radians(L0)
+    zd = 4 * np.degrees(y * np.sin(2 * L0r) - 2 * e * np.sin(M) + 4 * e * y * np.sin(M) * np.cos(2 * L0r)
+                        - 0.5 * y * y * np.sin(4 * L0r) - 1.25 * e * e * np.sin(2 * M))      # zaman denklemi (dk)
+    dak = t.hour.to_numpy() * 60 + t.minute.to_numpy() + t.second.to_numpy() / 60
+    ha = np.radians(np.mod(dak + zd + 4 * lon, 1440) / 4 - 180)                              # saat açısı
+    fi = math.radians(lat)
+    cz = np.clip(math.sin(fi) * np.sin(dek) + math.cos(fi) * np.cos(dek) * np.cos(ha), -1, 1)
+    yuk = 90 - np.degrees(np.arccos(cz))
+    az = np.mod(np.degrees(np.arctan2(np.sin(ha), np.cos(ha) * math.sin(fi) - np.tan(dek) * math.cos(fi))) + 180, 360)
+    return yuk, az, np.degrees(dek)
+
+
+def _golge_maske(z, res, yuk, az, en_uzun_m=600.0):
+    """Yüzey ızgarasında (m) güneş yönüne ışın yürütme → True: gölgede (Ratti ve Richens 2004 kaydırmalı yöntem)."""
+    H, W = z.shape
+    tg = math.tan(math.radians(yuk))
+    gol = np.zeros((H, W), dtype=bool)
+    if tg <= 0:
+        gol[:] = True
+        return gol
+    L = min((np.nanmax(z) - np.nanmin(z)) / tg, en_uzun_m)
+    sx, sy = math.sin(math.radians(az)), math.cos(math.radians(az))
+    onceki = None
+    for k in range(1, int(L / res) + 2):
+        dc, dr = int(round(k * sx)), int(round(-k * sy))
+        if (dc, dr) == onceki or (dc, dr) == (0, 0):
+            continue
+        onceki = (dc, dr)
+        if abs(dc) >= W or abs(dr) >= H:
+            break
+        d = res * math.hypot(dc, dr)
+        r0, r1, c0, c1 = max(0, -dr), min(H, H - dr), max(0, -dc), min(W, W - dc)
+        g = gol[r0:r1, c0:c1]
+        g |= z[r0 + dr:r1 + dr, c0 + dc:c1 + dc] > z[r0:r1, c0:c1] + d * tg
+    return gol
+
+
+def _zemin_kotu(alan, yer, dist):
+    """30 m yüzey modelinden yaklaşık zemin: 3×3 (90 m) gri açılım bina/ağaç tümseklerini süzer (Zhang ve diğ. 2003)."""
+    from scipy.ndimage import grey_opening
+    dk = _dem_katman(alan, yer, dist)
+    z = np.where(np.isfinite(dk.dizi), dk.dizi, np.nanmean(dk.dizi))
+    return Katman("zemin_kotu", grey_opening(z, size=(3, 3)).astype("float32"), dk.transform, dk.crs, "m",
+                  DEM_ATIF + " (açılım süzgeci)")
+
+
+def _yuzey(alan, yer, dist, res, kat_m=3.0, arazi=True):
+    """İnce ızgarada yüzey: zemin kotu (+ bina yüksekliği) → (yüzey, bina_yuksekligi, tr, crs, binalar)."""
+    tr, shape, crs, _ = _izgara(yer, dist, res)
+    b, _, _ = _binalar_m(alan, yer, dist, kat_m)
+    hb = _rasterle(b, "yukseklik_m", tr, shape, 0.0, "float32") if len(b) else np.zeros(shape, "float32")
+    if arazi:
+        try:
+            zk = _zemin_kotu(alan, yer, dist)
+            xs = tr.c + (np.arange(shape[1]) + 0.5) * res
+            ys = tr.f - (np.arange(shape[0]) + 0.5) * res
+            X, Y = np.meshgrid(xs, ys)
+            z0 = _ornekle(zk, X.ravel(), Y.ravel(), "bilinear").reshape(shape).astype("float32")
+        except Exception as ex:
+            print(f"Arazi kotu alınamadı ({type(ex).__name__}); düz zemin kabul edildi.")
+            z0 = np.zeros(shape, "float32")
+    else:
+        z0 = np.zeros(shape, "float32")
+    return z0 + hb, hb, tr, crs, b
+
+
+def golge(alan, yer, dist, tarih=None, res=4, adim_dk=10, kat_m=3.0, arazi=True, esik_saat=2.0,
+          en_dusuk_aci=0.0, onizleme=True):
+    """Güneşlenme süresi (saat) — bina ve arazi gölgesiyle, tek gün için.
+
+    tarih: 'YYYY-AA-GG' (varsayılan bu yılın 21 Mart'ı — BRE 209 ölçüt günü); 21 Aralık kış gündönümü için verilebilir.
+    → (Katman güneşlenme saati [zemin + çatı], açık alan tablosu); raster/ klasörüne tif + png yazılır.
+    Açık alan tablosu (OSM yeşil alanlar): alanın ≥ esik_saat güneş alan payı ve BRE 209 sonucu (pay ≥ %50).
+    """
+    tarih = pd.Timestamp(tarih) if tarih else pd.Timestamp(year=pd.Timestamp.now().year, month=3, day=21)
+    lat, lon = konum(yer)
+    z, hb, tr, crs, _ = _yuzey(alan, yer, dist, res, kat_m, arazi)
+    zaman = pd.date_range(tarih - pd.Timedelta(hours=12), tarih + pd.Timedelta(hours=36), freq=f"{adim_dk}min")
+    yk, az, _ = gunes_konumu(lat, lon, zaman)
+    # yerel güneş gününü seç: güneş öğlesine en yakın gündüz dilimi
+    yerel_ogle = tarih + pd.Timedelta(hours=12 - lon / 15)
+    gun = (yk > en_dusuk_aci) & (np.abs((zaman - yerel_ogle) / pd.Timedelta(hours=1)) < 12)
+    yol = _vy(alan, dist, f"gunes_{tarih:%Y%m%d}_{res}_{adim_dk}", "tif")
+    if os.path.exists(yol):
+        saat = _raster_oku(yol)[0]
+    else:
+        saat = np.zeros(z.shape, "float32")
+        for y_, a_ in zip(yk[gun], az[gun]):
+            saat += ~_golge_maske(z, res, y_, a_)
+        saat *= adim_dk / 60.0
+        _raster_yaz(yol, saat.astype("float32"), tr, crs, tarih=f"{tarih:%Y-%m-%d}", adim_dk=adim_dk, res=res)
+    k = Katman("gunes_saat", saat, tr, crs, "saat", "NOAA güneş konumu; OSM binaları; Copernicus DEM")
+    acik = hb <= 0
+    k.acik = acik
+    gun_uzun = gun.sum() * adim_dk / 60
+    print(f"Güneşlenme ({tarih:%d.%m.%Y}, {res} m, {adim_dk} dk adım): açık alanda gün boyu {gun_uzun:.1f} saat "
+          f"güneş üstte; zemin medyanı {np.median(saat[acik]):.1f} saat, açık zeminin "
+          f"%{100 * np.mean(saat[acik] >= esik_saat):.0f}'i ≥ {esik_saat:g} saat; çatı medyanı "
+          f"{np.median(saat[~acik]) if (~acik).any() else float('nan'):.1f} saat.")
+    # açık alanlar (BRE 209)
+    tablo = pd.DataFrame()
+    ye = getir(alan, yer, dist, "yesil")
+    if len(ye):
+        ye = ye[ye.geom_type.isin(["Polygon", "MultiPolygon"])].to_crs(crs).reset_index(drop=True)
+        ye = ye[ye.area >= 4 * res * res].reset_index(drop=True)
+        if len(ye):
+            ye["_no"] = np.arange(1, len(ye) + 1)
+            etiket = _rasterle(ye, "_no", tr, z.shape, 0, "int32")
+            satir = []
+            for no in ye["_no"]:
+                m = (etiket == no) & acik
+                if m.sum() < 4:
+                    continue
+                pay = float(np.mean(saat[m] >= esik_saat))
+                satir.append({"no": int(no), "ad": ye.loc[no - 1].get("name", None) if "name" in ye else None,
+                              "alan_m2": round(float(ye.loc[no - 1].geometry.area)), "ort_saat": round(float(saat[m].mean()), 2),
+                              f"pay_{esik_saat:g}saat_%": round(100 * pay, 1), "BRE209": "uygun" if pay >= 0.5 else "yetersiz"})
+            tablo = pd.DataFrame(satir)
+            if len(tablo):
+                tablo.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_gunes_acik_alan.csv", index=False, encoding="utf-8-sig")
+                print(f"Açık alanlar (OSM yeşil, {len(tablo)}): BRE 209 uygun {int((tablo['BRE209'] == 'uygun').sum())}, "
+                      f"yetersiz {int((tablo['BRE209'] == 'yetersiz').sum())}.")
+    print("⚠", GUNES_NOT)
+    _hizli_harita(k, "magma", f"{alan}_{dist}_gunes_{tarih:%m%d}", 0, max(1.0, float(np.nanmax(saat))), alan=alan,
+                  onizleme=onizleme)
+    return k, tablo
+
+
+# ---------------------------------------------------------------- 3B: kentsel pürüzlülük ve havalandırma
+# Grimmond ve Oke (1999) JAM 38:1262–1292 (λp, λf); Macdonald, Griffiths ve Hall (1998) Atmos. Environ. 32(11):
+# 1857–1864: zd/H = 1 + α^(−λp)(λp − 1), z0/H = (1 − zd/H)·exp[−(0,5·β·CD/κ²·(1 − zd/H)·λf)^(−0,5)],
+# α = 4,43 (şaşırtmalı dizilim), β = 1,0, CD = 1,2, κ = 0,4. Sınıflar: Davenport ve diğ. (2000) pürüzlülük sınıfları.
+DAVENPORT = [(0.0002, "1 deniz"), (0.005, "2 pürüzsüz"), (0.03, "3 açık"), (0.10, "4 kısmen açık"),
+             (0.25, "5 pürüzlü"), (0.5, "6 çok pürüzlü"), (1.0, "7 sıkışık (skimming)"), (2.0, "8 kaotik")]
+PURUZ_NOT = ("Bina yükseklikleri OSM yükseklik/kat bilgisinden (yoksa taban alanından tahmin); ağaçlar yok. Macdonald "
+             "(1998) düzenli dizilim deneylerinden türetilmiştir, karmaşık kent dokusunda büyüklük mertebesi verir. "
+             "Düşük z0 şeritleri (sınıf ≤ 5) havalandırma koridoru adayıdır; hakim rüzgâr MGM ölçümüyle doğrulanmalıdır.")
+
+
+def _davenport(z0):
+    if not np.isfinite(z0):
+        return None
+    sinif = [s for s, _ in DAVENPORT]
+    i = int(np.argmin(np.abs(np.log(np.array(sinif)) - math.log(max(z0, 1e-5)))))
+    return DAVENPORT[i][1]
+
+
+def macdonald(lp, lf, H, alfa=4.43, beta=1.0, CD=1.2, kappa=0.4):
+    """Macdonald ve diğ. (1998) → (zd, z0) metre."""
+    lp, lf, H = (np.asarray(v, dtype=float) for v in (lp, lf, H))
+    zdH = 1 + alfa ** (-lp) * (lp - 1)
+    ic = 0.5 * beta * CD / kappa ** 2 * (1 - zdH) * lf
+    z0H = np.where(ic > 0, (1 - zdH) * np.exp(-np.power(np.maximum(ic, 1e-12), -0.5)), 0.0)
+    return zdH * H, z0H * H
+
+
+def puruzluluk(alan, yer, dist, boyut=250, ruzgar=None, yon_sayisi=8, kat_m=3.0, onizleme=True):
+    """Kentsel pürüzlülük: λp, λf, ortalama yükseklik, zd, z0 ve Davenport sınıfı (altıgen başına).
+
+    ruzgar: hakim rüzgârın geldiği yön (°, kuzeyden saat yönü); verilmezse yon_sayisi yönün ortalaması alınır.
+    → altıgen GeoDataFrame (qgis/ GeoJSON + tablo/ CSV)
+    """
+    b, kare, crs = _binalar_m(alan, yer, dist, kat_m)
+    hx = _hex_izgara(kare, boyut, crs)
+    hx["alan_m2"] = hx.area
+    if not len(b):
+        print("Bina yok: pürüzlülük hesaplanamaz.")
+        return hx
+    b = b.explode(index_parts=False).reset_index(drop=True)
+    b = b[b.geom_type == "Polygon"].reset_index(drop=True)
+    yonler = [float(ruzgar)] if ruzgar is not None else [i * 360.0 / yon_sayisi for i in range(yon_sayisi)]
+    gen = np.zeros(len(b))
+    for th in yonler:
+        r = math.radians(th)
+        px, py = math.cos(r), -math.sin(r)                    # rüzgâra dik eksen
+        gen += [np.ptp(np.asarray(p.exterior.coords)[:, 0] * px + np.asarray(p.exterior.coords)[:, 1] * py)
+                for p in b.geometry]
+    b["cephe_m2"] = gen / len(yonler) * b["yukseklik_m"]
+    b["taban_m2"] = b.area
+    nok = b.copy()
+    nok["geometry"] = b.representative_point()
+    j = gpd.sjoin(nok[["cephe_m2", "taban_m2", "yukseklik_m", "geometry"]], hx[["hex_no", "geometry"]], predicate="within")
+    j["hA"] = j["yukseklik_m"] * j["taban_m2"]
+    s = j.groupby("hex_no").agg(cephe=("cephe_m2", "sum"), taban=("taban_m2", "sum"), hA=("hA", "sum"))
+    hx = hx.merge(s, left_on="hex_no", right_index=True, how="left")
+    hx["lambda_p"] = (hx["taban"] / hx["alan_m2"]).fillna(0).clip(0, 0.95)
+    hx["lambda_f"] = (hx["cephe"] / hx["alan_m2"]).fillna(0)
+    hx["H_ort_m"] = (hx["hA"] / hx["taban"]).round(1)
+    zd, z0 = macdonald(hx["lambda_p"], hx["lambda_f"], hx["H_ort_m"].fillna(0))
+    hx["zd_m"], hx["z0_m"] = np.round(zd, 2), np.round(z0, 3)
+    hx.loc[hx["taban"].isna(), ["zd_m", "z0_m"]] = np.nan
+    hx["davenport"] = hx["z0_m"].map(_davenport)
+    hx["havalandirma_aday"] = hx["z0_m"] <= 0.25
+    hx = hx.drop(columns=["cephe", "taban", "hA"])
+    hx[["lambda_p", "lambda_f"]] = hx[["lambda_p", "lambda_f"]].round(3)
+    hx.to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{alan}_{dist}_puruzluluk.geojson", driver="GeoJSON")
+    hx.drop(columns="geometry").to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_puruzluluk.csv", index=False,
+                                       encoding="utf-8-sig")
+    d = hx.dropna(subset=["z0_m"])
+    print(f"Pürüzlülük ({'rüzgâr ' + format(ruzgar, 'g') + '°' if ruzgar is not None else f'{yon_sayisi} yön ortalaması'}, "
+          f"{len(d)} dolu altıgen): λp medyan {d['lambda_p'].median():.2f}, λf medyan {d['lambda_f'].median():.2f}, "
+          f"z0 medyan {d['z0_m'].median():.2f} m, zd medyan {d['zd_m'].median():.1f} m.")
+    print("Davenport sınıfları:", d["davenport"].value_counts().sort_index().to_dict())
+    print("⚠", PURUZ_NOT)
+    if onizleme:
+        fig = Figure(figsize=(5.2, 5.2), facecolor="white")
+        ax = fig.add_axes([0.02, 0.02, 0.96, 0.96])
+        hx.plot(ax=ax, column="z0_m", cmap="YlGnBu", missing_kwds={"color": "#f4f2ec"}, edgecolor="white", linewidth=0.3)
+        ax.set_axis_off()
+        hedef = f"{_ck(alan, 'raster')}/{alan}_{dist}_z0.png"
+        fig.savefig(hedef, dpi=160)
+        _onizle(hedef)
+    return hx
+
+
+# ---------------------------------------------------------------- 3B: LoD1 kent modeli ve etkileşimli görüntüleyici
+KENT3D_NOT = ("LoD1 model: binalar düz çatılı prizmalardır; taban kotu ayak izi altındaki en düşük yaklaşık zemin "
+              "kotudur, yükseklik OSM yükseklik/kat bilgisinden (yoksa taban alanından tahmin). Görüntüleyici deck.gl'i "
+              "internetten yükler; dosya çevrimdışı açılmaz.")
+DECKGL_URL = "https://cdn.jsdelivr.net/npm/deck.gl@9.4.2/dist.min.js"
+YUKSEKLIK_RENK = [(2, "#d9d4c7"), (5, "#b9b2a1"), (9, "#8c8576"), (1e9, "#4a463e")]   # kat sınıflarına göre
+
+
+def _hex_rgb(h, a=255):
+    h = h.lstrip("#")
+    return [int(h[i:i + 2], 16) for i in (0, 2, 4)] + [a]
+
+
+def _terrarium_png(z):
+    """Yükseklik dizisini Terrarium PNG'ye kodlar (R·256 + G + B/256 − 32768)."""
+    from PIL import Image
+    v = np.clip(np.nan_to_num(z, nan=float(np.nanmin(z))) + 32768.0, 0, 65535.99)
+    r = np.floor(v / 256)
+    g = np.floor(v - r * 256)
+    b = np.floor((v - np.floor(v)) * 256)
+    im = Image.fromarray(np.dstack([r, g, b]).astype("uint8"), "RGB")
+    buf = _io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _data_uri(baytlar, tur="image/png"):
+    import base64
+    return f"data:{tur};base64," + base64.b64encode(baytlar).decode()
+
+
+def _bina_renkleri(b, alan, yer, dist, renk, crs):
+    """Bina renkleri (RGBA listesi) ve açıklama."""
+    if renk == "zemin":
+        try:
+            vr = _vs30_raster(alan, yer, dist)
+            v, tr, c = vr[0], vr[1], vr[2]
+            p = b.representative_point()
+            vs = _ornekle(Katman("v", v, tr, c), p.x.to_numpy(), p.y.to_numpy(), "nearest")
+            return [_hex_rgb(TBDY_RENK.get(_tbdy(x) if np.isfinite(x) else "", "#cccccc")) for x in vs], "TBDY zemin sınıfı"
+        except Exception as ex:
+            print(f"Zemin sınıfı rengi yok ({type(ex).__name__}); yükseklik rengi kullanıldı.")
+    if renk == "oncelik":
+        yol = f"{_ck(alan, 'qgis')}/{alan}_{dist}_sentez.geojson"
+        if os.path.exists(yol):
+            hx = gpd.read_file(yol).to_crs(crs)
+            p = gpd.GeoDataFrame(geometry=b.representative_point(), crs=crs)
+            j = gpd.sjoin(p, hx[["oncelik", "geometry"]], predicate="within", how="left")
+            j = j[~j.index.duplicated()]
+            return [_hex_rgb(ONCELIK_RENK.get(o, "#cccccc")) for o in j["oncelik"]], "sentez öncelik sınıfı"
+        print("Sentez dosyası yok (önce ka.sentez); yükseklik rengi kullanıldı.")
+    if renk == "taskin":
+        yol = _vy(alan, dist, "hand", "tif")
+        if os.path.exists(yol):
+            a, tr, c, _ = _raster_oku(yol)
+            p = b.representative_point()
+            h = _ornekle(Katman("h", a, tr, c), p.x.to_numpy(), p.y.to_numpy(), "nearest")
+            return [_hex_rgb("#2f6db5" if (np.isfinite(x) and x <= 2) else "#d9d4c7") for x in h], "HAND ≤ 2 m"
+        print("HAND yok (önce ka.su); yükseklik rengi kullanıldı.")
+    kat = b["yukseklik_m"] / 3.0
+    return [_hex_rgb(next(c for s, c in YUKSEKLIK_RENK if k_ <= s)) for k_ in kat], "kat sınıfı"
+
+
+def _doku_png(zk4326, sinir, alan, yer, dist, gen=1024):
+    """Arazi dokusu: tepe gölgesi + OSM su, yeşil, yol (metinsiz)."""
+    from matplotlib.colors import LightSource
+    w, s, e, n = sinir
+    fig = Figure(figsize=(gen / 100, gen / 100), dpi=100, facecolor="#f4f1ea")
+    ax = fig.add_axes([0, 0, 1, 1])
+    ls = LightSource(azdeg=315, altdeg=40)
+    z = np.nan_to_num(zk4326, nan=float(np.nanmean(zk4326)))
+    gol = ls.hillshade(z, vert_exag=3, dx=1, dy=1)
+    ax.imshow(gol, extent=(w, e, s, n), cmap="Greys_r", vmin=-0.3, vmax=1.6, interpolation="bilinear", alpha=0.55)
+    for kat, stil in (("yesil", {"color": "#b5c99a", "lw": 0}), ("su", {"color": "#9cc3d5", "lw": 0}),
+                      ("yol", {"color": "#ffffff", "lw": 0.8})):
+        try:
+            g = getir(alan, yer, dist, kat)
+            if len(g):
+                g = g.to_crs(4326)
+                if kat == "yol":
+                    g[g.geom_type.isin(["LineString", "MultiLineString"])].plot(ax=ax, color=stil["color"], linewidth=stil["lw"])
+                else:
+                    g[g.geom_type.isin(["Polygon", "MultiPolygon"])].plot(ax=ax, color=stil["color"], linewidth=0)
+        except Exception:
+            pass
+    ax.set_xlim(w, e)
+    ax.set_ylim(s, n)
+    ax.set_axis_off()
+    buf = _io.BytesIO()
+    fig.savefig(buf, format="png", dpi=100, facecolor=fig.get_facecolor())
+    return buf.getvalue()
+
+
+def _cityjson(b, crs, x0, y0, z0):
+    """LoD1 CityJSON 2.0 (Solid; dış kabuk dışa bakan yüzeylerle)."""
+    import pyproj
+    from shapely.geometry.polygon import orient
+    kod = pyproj.CRS.from_user_input(crs).to_epsg()
+    ver, nesne = [], {}
+    for i, r in enumerate(b.itertuples()):
+        p = orient(r.geometry, sign=1.0)
+        halkalar = [list(p.exterior.coords)[:-1]] + [list(h.coords)[:-1] for h in p.interiors]
+        alt, ust = [], []
+        for hl in halkalar:
+            ia, iu = [], []
+            for x, y in hl:
+                ia.append(len(ver))
+                ver.append([round((x - x0) * 1000), round((y - y0) * 1000), round((r.taban_kot - z0) * 1000)])
+                iu.append(len(ver))
+                ver.append([round((x - x0) * 1000), round((y - y0) * 1000), round((r.cati_kot - z0) * 1000)])
+            alt.append(ia)
+            ust.append(iu)
+        yuzey = [[list(reversed(h)) for h in alt], ust]               # taban aşağı, çatı yukarı bakar
+        for ia, iu in zip(alt, ust):
+            n = len(ia)
+            for k in range(n):
+                yuzey.append([[ia[k], ia[(k + 1) % n], iu[(k + 1) % n], iu[k]]])
+        nesne[f"bina_{i + 1}"] = {"type": "Building",
+                                  "attributes": {"measuredHeight": round(float(r.yukseklik_m), 2),
+                                                 "yukseklik_kaynak": str(getattr(r, "yukseklik_kaynak", "")),
+                                                 "taban_kot": round(float(r.taban_kot), 2)},
+                                  "geometry": [{"type": "Solid", "lod": "1", "boundaries": [yuzey]}]}
+    return {"type": "CityJSON", "version": "2.0",
+            "transform": {"scale": [0.001, 0.001, 0.001], "translate": [x0, y0, z0]},
+            "metadata": {"referenceSystem": f"https://www.opengis.net/def/crs/EPSG/0/{kod}"},
+            "CityObjects": nesne, "vertices": ver}
+
+
+def _ucgenle(p):
+    try:
+        import shapely
+        u = shapely.constrained_delaunay_triangles(p)
+        return [list(t.exterior.coords)[:3] for t in u.geoms]
+    except Exception:
+        return [list(p.exterior.coords)[:-1]]
+
+
+def _obj(b, x0, y0, z0):
+    """Wavefront OBJ (Y yukarı; x doğu, z güney): her bina bir grup; çatı/taban kısıtlı Delaunay ile üçgenlenir."""
+    from shapely.geometry import Polygon as _P
+    from shapely.geometry.polygon import orient
+    sat, nv = ["# kentanalizi LoD1 - Y yukari, birim m, yerel koken"], 0
+    for i, r in enumerate(b.itertuples()):
+        p = orient(r.geometry, sign=1.0)
+        sat.append(f"g bina_{i + 1}")
+        for t in _ucgenle(p):
+            if len(t) >= 3 and not _P(t).exterior.is_ccw:
+                t = t[::-1]
+            for zz, yuz in ((r.cati_kot, t), (r.taban_kot, t[::-1])):     # çatı yukarı, taban aşağı bakar
+                sat.extend(f"v {x - x0:.2f} {zz - z0:.2f} {-(y - y0):.2f}" for x, y in yuz)
+                sat.append("f " + " ".join(str(nv + k + 1) for k in range(len(yuz))))
+                nv += len(yuz)
+        for hl in [p.exterior] + list(p.interiors):
+            c = list(hl.coords)
+            for k in range(len(c) - 1):
+                (xa, ya), (xb, yb) = c[k], c[k + 1]
+                for x, y, zz in ((xa, ya, r.taban_kot), (xb, yb, r.taban_kot), (xb, yb, r.cati_kot), (xa, ya, r.cati_kot)):
+                    sat.append(f"v {x - x0:.2f} {zz - z0:.2f} {-(y - y0):.2f}")
+                sat.append(f"f {nv + 1} {nv + 2} {nv + 3} {nv + 4}")
+                nv += 4
+    return "\n".join(sat) + "\n"
+
+
+def kent3d(alan, yer, dist, renk="yukseklik", kat_m=3.0, abart=1.0, bicimler=("html", "cityjson", "obj", "dxf"),
+           onizleme=True):
+    """LoD1 3B kent modeli: binalar arazi kotuna oturtulup yükseklikleriyle yükseltilir.
+
+    renk: 'yukseklik' (kat sınıfı) | 'zemin' (TBDY Vs30 sınıfı) | 'oncelik' (ka.sentez sonucu) | 'taskin' (HAND ≤ 2 m)
+    abart: düşey abartma (yalnız HTML görüntüleyici) · bicimler: html, cityjson, obj, dxf
+    Çıktılar cikti/<alan>/3b/: etkileşimli HTML (telefonda döndürülebilir), CityJSON 2.0 (QGIS/ninja), OBJ (Blender,
+    SketchUp), DXF (taban polyline + kalınlık = yükseklik; CAD'de 3B görünüm) → binalar GeoDataFrame
+    """
+    import json
+    import pyproj
+    lat, lon = konum(yer)
+    b, kare, crs = _binalar_m(alan, yer, dist, kat_m)
+    if not len(b):
+        raise ValueError("Bina yok: 3B model kurulamaz.")
+    b = b.explode(index_parts=False).reset_index(drop=True)
+    b = b[b.geom_type == "Polygon"].reset_index(drop=True)
+    b["geometry"] = b.geometry.simplify(0.2)
+    b = b[b.is_valid & (b.area > 4)].reset_index(drop=True)
+    try:
+        zk = _zemin_kotu(alan, yer, dist)
+    except Exception as ex:
+        print(f"Arazi kotu alınamadı ({type(ex).__name__}); 0 m kabul edildi.")
+        zk = None
+    if zk is not None:
+        taban = []
+        for p in b.geometry:
+            xy = np.asarray(p.exterior.coords)
+            taban.append(float(np.nanmin(_ornekle(zk, xy[:, 0], xy[:, 1], "bilinear"))))
+        b["taban_kot"] = np.round(taban, 2)
+    else:
+        b["taban_kot"] = 0.0
+    b["cati_kot"] = (b["taban_kot"] + b["yukseklik_m"]).round(2)
+    x0, y0 = [round(v) for v in kare.centroid.coords[0]]
+    z0 = float(np.floor(b["taban_kot"].min()))
+    d = _ck(alan, "3b")
+    ad = f"{alan}_{dist}_lod1"
+    yazilan = []
+    if "cityjson" in bicimler:
+        with open(f"{d}/{ad}.city.json", "w", encoding="utf-8") as f:
+            json.dump(_cityjson(b, crs, x0, y0, z0), f, separators=(",", ":"))
+        yazilan.append(f"{ad}.city.json")
+    if "obj" in bicimler:
+        with open(f"{d}/{ad}.obj", "w", encoding="utf-8") as f:
+            f.write(_obj(b, x0, y0, z0))
+        yazilan.append(f"{ad}.obj")
+    if "dxf" in bicimler:
+        import ezdxf
+        doc = ezdxf.new("R2010")
+        doc.layers.add("BINA_LOD1", color=8)
+        doc.layers.add("ARAZI", color=9)
+        msp = doc.modelspace()
+        for r in b.itertuples():
+            pl = msp.add_lwpolyline(list(r.geometry.exterior.coords)[:-1], close=True,
+                                    dxfattribs={"layer": "BINA_LOD1", "elevation": float(r.taban_kot),
+                                                "thickness": float(r.yukseklik_m)})
+        if zk is not None:
+            from ezdxf.render import MeshBuilder
+            a, t = zk.dizi, zk.transform
+            mb = MeshBuilder()
+            H, W = a.shape
+            xs = t.c + (np.arange(W) + 0.5) * t.a
+            ys = t.f + (np.arange(H) + 0.5) * t.e
+            for i in range(H - 1):
+                for j in range(W - 1):
+                    q = [(xs[j], ys[i], a[i, j]), (xs[j + 1], ys[i], a[i, j + 1]),
+                         (xs[j + 1], ys[i + 1], a[i + 1, j + 1]), (xs[j], ys[i + 1], a[i + 1, j])]
+                    if all(np.isfinite(v[2]) for v in q):
+                        mb.add_face(q)
+            mb.render_mesh(msp, dxfattribs={"layer": "ARAZI"})
+        doc.saveas(f"{d}/{ad}_EPSG{pyproj.CRS.from_user_input(crs).to_epsg()}.dxf")
+        yazilan.append(f"{ad}_EPSG{pyproj.CRS.from_user_input(crs).to_epsg()}.dxf")
+    if "html" in bicimler:
+        renkler, aciklama = _bina_renkleri(b, alan, yer, dist, renk, crs)
+        b4 = b.to_crs(4326)
+        veri = []
+        for g_, tk, h, c in zip(b4.geometry, b["taban_kot"], b["yukseklik_m"], renkler):
+            zz = round((tk - z0) * abart, 2)
+            halka = [[[round(x, 6), round(y, 6), zz] for x, y in hl.coords] for hl in [g_.exterior] + list(g_.interiors)]
+            veri.append({"p": halka[0] if len(halka) == 1 else halka, "h": round(float(h) * abart, 2), "c": c})
+        dok, sinir = None, None
+        if zk is not None:
+            from rasterio.warp import reproject, Resampling, transform_bounds
+            w, s, e, n = transform_bounds(crs, 4326, zk.kapsam[0], zk.kapsam[2], zk.kapsam[1], zk.kapsam[3])
+            from rasterio.transform import from_bounds
+            Wn = Hn = 128
+            hedef = np.full((Hn, Wn), np.nan, "float32")
+            reproject(zk.dizi.astype("float32"), hedef, src_transform=zk.transform, src_crs=crs,
+                      dst_transform=from_bounds(w, s, e, n, Wn, Hn), dst_crs="EPSG:4326",
+                      resampling=Resampling.bilinear, src_nodata=np.nan, dst_nodata=np.nan)
+            dok = _arazi_ag(hedef, (w, s, e, n), lon, lat, z0, abart)
+            dok["doku"] = _data_uri(_doku_png(hedef, (w, s, e, n), alan, yer, dist))
+        html = _deck_html(veri, dok, lat, lon, aciklama)
+        with open(f"{d}/{ad}.html", "w", encoding="utf-8") as f:
+            f.write(html)
+        yazilan.append(f"{ad}.html")
+        if onizleme:
+            try:
+                from IPython.display import HTML, display
+                display(HTML(f'<iframe srcdoc="{_html_kac(html)}" style="width:100%;height:520px;border:0"></iframe>'))
+            except Exception:
+                pass
+    print(f"3B kent modeli (LoD1): {len(b)} bina, yükseklik medyanı {b['yukseklik_m'].median():.1f} m "
+          f"(OSM yükseklik/kat: %{100 * (b['yukseklik_kaynak'] != 'tahmin').mean():.0f}), taban kotu "
+          f"{b['taban_kot'].min():.0f}–{b['taban_kot'].max():.0f} m, renk: {renk}.")
+    print(f"Dosyalar ({d}):", ", ".join(yazilan))
+    print("⚠", KENT3D_NOT)
+    return b
+
+
+def _html_kac(s):
+    return s.replace("&", "&amp;").replace('"', "&quot;")
+
+
+def _arazi_ag(z, sinir, lon0, lat0, z0, abart=1.0):
+    """EPSG:4326 ızgarasındaki zemin kotunu deck.gl SimpleMeshLayer ağına çevirir (metre ofset; deck.gl'in Web
+    Mercator sabitiyle, bina koordinatlarıyla aynı ölçekte). Satır 0 = kuzey."""
+    w, s, e, n = sinir
+    H, W = z.shape
+    C = 40.03e6                                           # @math.gl/web-mercator EARTH_CIRCUMFERENCE
+    lon = np.linspace(w, e, W)
+    lat = np.linspace(n, s, H)
+    LON, LAT = np.meshgrid(lon, lat)
+    zz = np.nan_to_num(z, nan=float(np.nanmin(z)))
+    pos = np.dstack([(LON - lon0) * C * math.cos(math.radians(lat0)) / 360.0, (LAT - lat0) * C / 360.0,
+                     (zz - z0) * abart]).reshape(-1, 3)
+    U, Vv = np.meshgrid(np.linspace(0, 1, W), np.linspace(0, 1, H))
+    i = np.arange(H * W).reshape(H, W)
+    a, b_, c, d = i[:-1, :-1].ravel(), i[:-1, 1:].ravel(), i[1:, 1:].ravel(), i[1:, :-1].ravel()
+    tri = np.column_stack([a, d, b_, b_, d, c]).ravel()       # yukarı bakan üçgenler (saat yönü tersine)
+    return {"p": np.round(pos, 1).ravel().tolist(), "t": np.round(np.dstack([U, Vv]).reshape(-1), 4).tolist(),
+            "i": tri.tolist()}
+
+
+def _deck_html(veri, dok, lat, lon, aciklama):
+    import json
+    atif = ATIF + (" · " + DEM_ATIF if dok else "")
+    arazi = ("new deck.SimpleMeshLayer({id:'arazi',data:[{p:[" + f"{lon:.7f},{lat:.7f},0" + "]}],getPosition:d=>d.p,"
+             "mesh:{attributes:{POSITION:{value:new Float32Array(V.dok.p),size:3},"
+             "TEXCOORD_0:{value:new Float32Array(V.dok.t),size:2}},indices:{value:new Uint32Array(V.dok.i),size:1}},"
+             "texture:V.dok.doku,getColor:[255,255,255],material:false}),") if dok else ""
+    return f"""<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>kentanalizi 3B</title><script src="{DECKGL_URL}"></script>
+<style>html,body{{margin:0;height:100%;background:#f4f1ea;overflow:hidden}}
+#atif{{position:absolute;right:6px;bottom:4px;font:10px/1.3 sans-serif;color:#6b665c;z-index:2}}</style></head>
+<body><div id="atif">{atif}</div><script>
+const V={json.dumps({"binalar": veri, "dok": dok, "aciklama": aciklama}, separators=(",", ":"))};
+new deck.DeckGL({{
+  initialViewState:{{longitude:{lon:.6f},latitude:{lat:.6f},zoom:15,pitch:55,bearing:-25,maxPitch:85}},
+  controller:true,
+  layers:[{arazi}
+    new deck.PolygonLayer({{id:'bina',data:V.binalar,extruded:true,wireframe:false,getPolygon:d=>d.p,
+      getElevation:d=>d.h,getFillColor:d=>d.c,material:{{ambient:0.45,diffuse:0.55,shininess:8,specularColor:[40,40,40]}}}})
+  ]
+}});
+</script></body></html>
+"""
+
+
+# ---------------------------------------------------------------- kurulum ve erişim denetimi
+def denetim(ag=True):
+    """Paketler, Drive kökü ve veri uç noktaları → DataFrame (Başlat'tan sonra bir kez çalıştırın)."""
+    import importlib
+    import importlib.util
+    satir = []
+    for p in ("osmnx", "geopandas", "rasterio", "scipy", "contourpy", "momepy", "esda", "libpysal", "pykrige",
+              "ezdxf", "pystac_client", "planetary_computer", "PIL"):
+        var = importlib.util.find_spec(p) is not None
+        surum = ""
+        if var:
+            try:
+                surum = getattr(importlib.import_module(p), "__version__", "")
+            except Exception as ex:
+                var, surum = False, type(ex).__name__
+        satir.append({"tur": "paket", "ad": p, "durum": "var" if var else "YOK", "ayrinti": surum})
+    try:
+        os.makedirs(KOK, exist_ok=True)
+        deneme = f"{KOK}/.yazma_denemesi"
+        open(deneme, "w").close()
+        os.remove(deneme)
+        satir.append({"tur": "klasör", "ad": KOK, "durum": "yazılabilir", "ayrinti": ""})
+    except Exception as ex:
+        satir.append({"tur": "klasör", "ad": KOK, "durum": "YOK", "ayrinti": type(ex).__name__})
+    if ag:
+        import requests
+        uclar = {"Overpass (OSM)": SUNUCULAR[0] if isinstance(SUNUCULAR[0], str) else SUNUCULAR[0][0],
+                 "Planetary Computer STAC": PC_STAC, "GEM aktif faylar": GEM_FAY_URL,
+                 "Copernicus DEM": "https://copernicus-dem-30m.s3.amazonaws.com/readme.html",
+                 "Macrostrat": MACROSTRAT_URL, "deck.gl (3B görüntüleyici)": DECKGL_URL}
+        for ad, url in uclar.items():
+            try:
+                r = requests.head(url, timeout=12, allow_redirects=True)
+                kod = r.status_code
+                if kod in (400, 403, 405):
+                    kod = requests.get(url, timeout=12, stream=True).status_code
+                satir.append({"tur": "uç nokta", "ad": ad, "durum": "erişiliyor" if kod < 500 else "HATA",
+                              "ayrinti": f"HTTP {kod}"})
+            except Exception as ex:
+                satir.append({"tur": "uç nokta", "ad": ad, "durum": "ERİŞİLEMİYOR", "ayrinti": type(ex).__name__})
+    t = pd.DataFrame(satir)
+    print(f"kentanalizi {SURUM} denetimi:")
+    print(t.to_string(index=False))
+    eksik = t[t["durum"].isin(["YOK", "ERİŞİLEMİYOR", "HATA"])]
+    if len(eksik):
+        print("\nEksik/erişilemeyen:", ", ".join(eksik["ad"]), "— Başlat hücresindeki pip satırını yeniden çalıştırın; "
+              "uç nokta hatası geçiciyse birkaç dakika sonra tekrar deneyin.")
+    return t
+
+
+# ---------------------------------------------------------------- 3B: görünürlük (viewshed)
+GORUNUR_NOT = ("Görünürlük yüzey modelinde (bina prizmaları + yaklaşık zemin) görüş hattı örneklemesiyle hesaplanır; ağaç, "
+               "dünya eğriliği ve kırılma yok (5 km altında etkisi < 2 m). Kare dışı engeller hesaba girmez.")
+
+
+def _gorus_alani(z, res, oi, oj, h_gozlemci=1.7, h_hedef=0.0):
+    """Tek gözlemciden görünürlük: her hücre için görüş hattı boyunca en büyük eğimle hedef eğimi kıyaslanır."""
+    H, W = z.shape
+    zo = float(z[oi, oj]) + h_gozlemci
+    I, J = np.mgrid[0:H, 0:W]
+    di, dj = (I - oi).astype("float32"), (J - oj).astype("float32")
+    D = np.hypot(di, dj)
+    D[oi, oj] = 1.0
+    K = int(np.ceil(D.max()))
+    maks = np.full((H, W), -np.inf, "float32")
+    for k in range(1, K):
+        t = k / K
+        ii = np.rint(oi + di * t).astype(np.int32)
+        jj = np.rint(oj + dj * t).astype(np.int32)
+        ara = (ii != I) | (jj != J)
+        dd = np.hypot(ii - oi, jj - oj).astype("float32")          # örneklenen hücre merkezinin uzaklığı
+        e = (z[ii, jj] - zo) / (np.maximum(dd, 1e-6) * res)
+        np.maximum(maks, np.where(ara & (dd > 0), e, -np.inf), out=maks)
+    hedef = (z + h_hedef - zo) / (D * res)
+    gor = hedef >= maks
+    gor[oi, oj] = True
+    return gor
+
+
+def gorunurluk(alan, yer, dist, gozlemciler=None, res=4, h_gozlemci=1.7, h_hedef=0.0, kat_m=3.0, arazi=True,
+               onizleme=True):
+    """Görünürlük analizi (viewshed): gözlemcilerden görülen hücreler ve görülme sayısı.
+
+    gozlemciler: [(enlem, boylam), ...]; verilmezse kare merkezi. Bir yapının/simgenin nereden görüldüğü için
+    gözlemciyi o yapıya koyup h_gozlemci = yapı yüksekliği, h_hedef = 1,7 verin (karşılıklılık).
+    → Katman (hücre başına gören gözlemci sayısı; 0 = görünmez)
+    """
+    from pyproj import Transformer
+    z, hb, tr, crs, _ = _yuzey(alan, yer, dist, res, kat_m, arazi)
+    gozlemciler = gozlemciler or [konum(yer)]
+    tf = Transformer.from_crs(4326, crs, always_xy=True)
+    say = np.zeros(z.shape, "int16")
+    for la, lo in gozlemciler:
+        x, y = tf.transform(lo, la)
+        oj, oi = int((x - tr.c) / tr.a), int((y - tr.f) / tr.e)
+        if not (0 <= oi < z.shape[0] and 0 <= oj < z.shape[1]):
+            print(f"Gözlemci kare dışında, atlandı: {la:.5f}, {lo:.5f}")
+            continue
+        say += _gorus_alani(z, res, oi, oj, h_gozlemci, h_hedef)
+    _raster_yaz(_vy(alan, dist, f"gorunurluk_{res}", "tif"), say.astype("float32"), tr, crs, gozlemci=len(gozlemciler))
+    k = Katman("gorunurluk", say.astype("float32"), tr, crs, "gözlemci", "OSM binaları; Copernicus DEM")
+    acik = hb <= 0
+    print(f"Görünürlük ({len(gozlemciler)} gözlemci, göz {h_gozlemci:g} m, hedef +{h_hedef:g} m, {res} m): zeminin "
+          f"%{100 * np.mean(say[acik] > 0):.1f}'i en az bir gözlemciden görünür; çatıların %"
+          f"{100 * np.mean(say[~acik] > 0) if (~acik).any() else 0:.1f}'i.")
+    print("⚠", GORUNUR_NOT)
+    _hizli_harita(k, "viridis", f"{alan}_{dist}_gorunurluk", 0, max(1, len(gozlemciler)), alan=alan, onizleme=onizleme)
+    return k

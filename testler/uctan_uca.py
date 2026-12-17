@@ -334,6 +334,14 @@ ADIMLAR += [
     ("donatilar_ad_ile", lambda: _donati()),
     ("erisim_mpyy_una", lambda: _erisim()),
     ("mekansal_istatistik", lambda: _istat()),
+    ("spektrum_tbdy", lambda: _spektrum()),
+    ("sivilasma_Ss_zemin", lambda: _sivi_ss()),
+    ("faylar_gem", lambda: _fay()),
+    ("golge_gunes_BRE209", lambda: _golge()),
+    ("puruzluluk_macdonald", lambda: _puruz()),
+    ("kent3d_lod1", lambda: _kent3d()),
+    ("gorunurluk", lambda: _gorunur()),
+    ("denetim", lambda: ka.denetim(ag=False)),
     ("sentez_rehber", lambda: _sentez()),
     ("kesit", lambda: ka.kesit(A, Y, R, aci=0, onizleme=False)),
     ("levha_A2", lambda: _levha()),
@@ -345,7 +353,8 @@ ADIMLAR.append(("rapor_tam", lambda: _rapor_tam()))
 
 def _rapor_tam():
     h = open(ka.rapor(A, Y, R, esik=8, su_m=400, kapsam="tam"), encoding="utf-8").read()
-    for b in ("12. Sentez", "11. Donatı", "8. Yüzey suyu", "10b. Yerel iklim", "9b. Yaz yüzey", "7b. Eş yükselti"):
+    for b in ("12. Sentez", "11. Donatı", "8. Yüzey suyu", "10b. Yerel iklim", "9b. Yaz yüzey", "7b. Eş yükselti",
+              "11b. Aktif faylar", "11c. Güneşlenme", "11d. Kentsel pürüzlülük", "11e. 3B kent modeli", "11f. Görünürlük"):
         assert b in h, b
     assert "class='hata'" not in h.split("7. Arazi")[1], "tam rapor bölümlerinde hata var"
 
@@ -382,7 +391,81 @@ def _istat():
 def _sentez():
     hx, mat, kt = ka.sentez(A, Y, R, senaryo_m=2.0, onizleme=False)
     assert mat.to_numpy().sum() > 0 and "oncelik" in hx.columns and "on_uygunluk" in hx.columns
+    assert {"fay_km", "t_fay", "gunes_2saat_pay", "z0_m"} <= set(hx.columns), hx.attrs.get("durum")
+    assert (hx["t_fay"] == 2).any() and "R8" in set(kt["kod"]), "fay bandı/rehber R8 yok"
     ka.sentez_harita(hx)
+
+
+def _sahte_fay():
+    from pyproj import Transformer
+    tf = Transformer.from_crs(utm, 4326, always_xy=True)
+    h1 = LineString([tf.transform(cx - 20000, cy + 700), tf.transform(cx + 20000, cy + 900)])
+    h2 = LineString([tf.transform(cx - 50000, cy - 60000), tf.transform(cx + 30000, cy - 90000)])
+    return gpd.GeoDataFrame({"name": ["Test fayı", None], "slip_type": ["Dextral", "Reverse"],
+                             "net_slip_rate": ["(1.5,1.0,2.0)", "(0.5,,)"], "average_dip": ["(90,,)", "(40,,)"],
+                             "catalog_name": ["TEST", "TEST"]}, geometry=[h1, h2], crs=4326)
+
+
+ka._gem_faylar = _sahte_fay
+
+
+def _spektrum():
+    p, sp = ka.tasarim_spektrumu(0.868, 0.218, "ZD", alan=A, onizleme=False)
+    assert abs(p["SDS"] - 1.0006304) < 1e-9 and p["DTS"] == "1"
+    assert os.path.exists(f"{ka.CIKTI}/{A}/tablo/{A}_spektrum_dd2_ZD.png")
+
+
+def _sivi_ss():
+    d, k = ka.sivilasma(A, Ss=0.30, zemin_sinifi="ZD", Mw=7.5, grafik=False)
+    d2, _ = ka.sivilasma(A, SDS=0.30 * float(np.interp(0.30, ka.TBDY_SS, ka.TBDY_FS["ZD"])), Mw=7.5, grafik=False)
+    assert np.allclose(d["FS"].fillna(-1), d2["FS"].fillna(-1)), "Ss yolu ile SDS yolu farklı"
+
+
+def _fay():
+    f = ka.faylar(A, Y, R, onizleme=False)
+    en = f.iloc[0]
+    assert 0.75 < en["uzaklik_km"] < 0.85 and en["kayma_turu"] == "Dextral", en
+    assert abs(en["Mw_wc94"] - round(5.16 + 1.12 * np.log10(en["uzunluk_km"]), 1)) < 1e-9
+    assert len(f) == 2 and f["kayma_hizi_mm_yil"].iloc[0] == 1.5
+    ka.fay_harita(f, Y)
+
+
+def _golge():
+    k, t = ka.golge(A, Y, R, res=8, adim_dk=30, onizleme=False)
+    a = k.dizi
+    assert 5 < np.median(a[k.acik]) <= 12.6 and np.median(a[~k.acik]) >= np.median(a[k.acik])
+    assert len(t) >= 1 and set(t["BRE209"]) <= {"uygun", "yetersiz"}, t
+
+
+def _puruz():
+    hx = ka.puruzluluk(A, Y, R, onizleme=False)
+    d = hx.dropna(subset=["z0_m"])
+    assert len(d) and (d["z0_m"] >= 0).all() and d["z0_m"].median() > 0 and d["lambda_p"].between(0, 1).all()
+    assert d["davenport"].notna().all()
+    h1 = ka.puruzluluk(A, Y, R, ruzgar=0, onizleme=False)
+    h2 = ka.puruzluluk(A, Y, R, ruzgar=90, onizleme=False)
+    assert h1["lambda_f"].sum() > h2["lambda_f"].sum(), "14×10 m binalarda kuzey rüzgârı daha geniş cepheye çarpmalı"
+
+
+def _kent3d():
+    import json, ezdxf
+    b = ka.kent3d(A, Y, R, renk="zemin", onizleme=False)
+    d = f"{ka.CIKTI}/{A}/3b"
+    cj = json.load(open(f"{d}/{A}_{R}_lod1.city.json", encoding="utf-8"))
+    assert cj["type"] == "CityJSON" and len(cj["CityObjects"]) == len(b)
+    obj = open(f"{d}/{A}_{R}_lod1.obj", encoding="utf-8").read()
+    assert obj.count("\ng bina_") == len(b) and "\nf " in obj
+    dxf = [f for f in os.listdir(d) if f.endswith(".dxf")][0]
+    msp = ezdxf.readfile(f"{d}/{dxf}").modelspace()
+    assert len(msp.query("LWPOLYLINE[layer=='BINA_LOD1']")) == len(b) and len(msp.query("MESH")) == 1
+    html = open(f"{d}/{A}_{R}_lod1.html", encoding="utf-8").read()
+    assert "deck.DeckGL" in html and "SimpleMeshLayer" in html and "OpenStreetMap" in html
+    assert (b["cati_kot"] > b["taban_kot"]).all()
+
+
+def _gorunur():
+    k = ka.gorunurluk(A, Y, R, gozlemciler=[Y, (Y[0] + 0.004, Y[1])], res=10, onizleme=False)
+    assert k.dizi.max() == 2 and (k.dizi > 0).mean() > 0.01
 
 
 def _levha():

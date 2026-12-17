@@ -60,6 +60,8 @@ ka.harita(ALAN, YER, R)
 | `sondaj(alan, yer, dist)` | SPT → (N60)30, TBDY sınıfı, YASS, Vs30 tahminiyle karşılaştırma, profil grafiği |
 | `sondaj_harita(alan, yer, dist)` | Kuyular zemin sınıfı haritası üstünde |
 | `sivilasma(alan, SDS, Mw)` | **Sıvılaşma** — TBDY 2018 16.6 eleme + Ek 16B (SPT) + Andrus–Stokoe (Vs): deney başına FS, kuyu başına FSmin, sıvılaşabilir kalınlık, LPI, FS–derinlik grafiği |
+| `tasarim_spektrumu(Ss, S1, zemin, bks)` | **TBDY 2018 tasarım spektrumu**: Tablo 2.1/2.2 enterpolasyonu, SDS, SD1, TA, TB, yatay + düşey + yerdeğiştirme spektrumu, DTS (Tablo 3.2); CSV + grafik. `sivilasma(alan, Ss=…, zemin_sinifi=…)` SDS'yi buradan alır |
+| `faylar(alan, yer, dist)` / `fay_harita(...)` | Aktif faylar (GEM küresel veritabanı): uzaklık, kayma türü/hızı, iz uzunluğu, Wells–Coppersmith (1994) senaryo Mw |
 | `sivilasma_harita(alan, yer, dist, SDS)` | Kuyular LPI sınıfına göre harita üstünde |
 | `sivilasma_ornek()` | Kıyas vakasının girdileri (Alpaslan 2025, Batman kent merkezi) |
 | `lab_sablon(alan)` / `sisme(veri)` | Kil şişme potansiyeli: 7 sınıflama + 5 ampirik bağıntı + uzlaşı (Tutuş ve diğ. 2021) |
@@ -96,11 +98,22 @@ ka.harita(ALAN, YER, R)
 | `mekansal_istatistik(hx, sutun)` | Moran's I, LISA, Getis-Ord Gi* sıcak/soğuk noktalar |
 | `iliski(hx)` | Göstergeler arası Spearman korelasyonu |
 
+### 3B: güneş, gölge, rüzgâr, kent modeli
+
+| Fonksiyon | Ne yapar |
+|---|---|
+| `golge(alan, yer, dist, tarih)` | Bina + arazi gölgesiyle **güneşlenme süresi** (NOAA güneş konumu, ışın yürütme); 21 Mart varsayılan, açık alanlar için BRE 209 (≥ 2 saat, alanın ≥ %50'si) sonucu |
+| `puruzluluk(alan, yer, dist, ruzgar)` | λp, λf (cephe alanı), zd, z0 (Macdonald 1998), Davenport sınıfı; havalandırma koridoru adayları |
+| `kent3d(alan, yer, dist, renk)` | **LoD1 3B kent modeli**: binalar arazi kotuna oturur; telefonda döndürülebilen HTML görüntüleyici + CityJSON 2.0 + OBJ + DXF (kalınlıklı polyline + arazi ağı). Renk: yükseklik / zemin / öncelik / taşkın |
+| `gorunurluk(alan, yer, dist, gozlemciler)` | Görünürlük (viewshed): gözlemcilerden görülen alan; bir yapının nereden görüldüğü (karşılıklı) |
+| `gunes_konumu(lat, lon, zaman)` | Güneş yükseklik ve azimutu (NREL SPA ile fark < 0,01°) |
+| `denetim()` | Kurulum ve veri uç noktası denetimi (ilk çalıştırmada) |
+
 ### Sentez ve ürünler
 
 | Fonksiyon | İş |
 |---|---|
-| `sentez(alan, yer, dist)` | Zemin–su–topoğrafya–kent birleşimi: ÖA/UOA ön etiketleri, tehlike × maruziyet matrisi, **kentsel rehber kararları** (R1–R7) |
+| `sentez(alan, yer, dist)` | Zemin–su–topoğrafya–kent–fay–güneş birleşimi: ÖA/UOA ön etiketleri, tehlike × maruziyet matrisi, **kentsel rehber kararları** (R1–R7) |
 | `sentez_harita(hx)` | Öncelik haritası (etiket ve kararlar üstünde) |
 | `kesit(alan, yer, dist, aci)` | Kentsel kesit: zemin çizgisi, binalar, sokaklar, 30 m zemin sınıfı bandı, YASS, taşkın derinliği |
 | `levha(alan, yer, dist)` | Editoryal A2 pafta: 7 panel + tüm genişlikte kesit (yazısız, SVG katmanlı) |
@@ -159,6 +172,8 @@ kentanalizi/
 - Yüzey sıcaklığı uydu ölçümüdür (yüzey, ~10:30), hava sıcaklığı değildir; termal bant özgün çözünürlüğü 100 m'dir.
 - Sentez ve rehber kararları ön değerlendirmedir; ÖA/UOA sınıfı imar planına esas etütle kesinleşir.
 - Sıvılaşma deney noktalarında tetiklenme kontrolüdür; sıvılaşma sonrası oturma ve yanal yayılma hesaplanmaz. SDS AFAD TDTH'den alınır.
+- 3B analizler (gölge, görünürlük, LoD1 model) OSM bina yükseklik/kat bilgisine dayanır; eksikse taban alanından tahmin edilir ve oranı raporlanır. Ağaçlar ve kare dışındaki engeller yoktur.
+- Aktif fay izleri derleme ölçeğindedir (yüzlerce m–km belirsizlik); fay yakınlığı yalnız "fay zonu etüdü gerekir" göstergesidir. Tasarım yükü AFAD TDTH'den alınır.
 - Yükseklik modeli 30 m çözünürlüklüdür: bölge ve mahalle ölçeği içindir; parsel/proje hesabında halihazır harita veya yerinde ölçüm gerekir.
 
 - Veri OSM'nin doluluğu kadar doğrudur; eksik katmanlar uyarı olarak raporlanır.
@@ -166,4 +181,4 @@ kentanalizi/
 
 ## Atıf
 
-Veri © OpenStreetMap katkıcıları (ODbL). Uydu: Sentinel-2 L2A © Copernicus/ESA; Landsat 8/9 C2 L2 (USGS); ESA WorldCover 2021 (CC BY 4.0); JRC Global Surface Water (Pekel ve diğ. 2016) — Microsoft Planetary Computer üzerinden. Yükseklik: Copernicus DEM GLO-30 © DLR e.V., Airbus DS; AB ve ESA. Jeoloji: Macrostrat (CC BY 4.0). Nüfus: Meta/CIESIN HRSL veya WorldPop (CC BY 4.0). Heyelan duyarlılığı: NASA GSFC, Stanley ve Kirschbaum (2017). Üretilen görsellerde atıf zorunludur; poster motoru otomatik ekler.
+Veri © OpenStreetMap katkıcıları (ODbL). Uydu: Sentinel-2 L2A © Copernicus/ESA; Landsat 8/9 C2 L2 (USGS); ESA WorldCover 2021 (CC BY 4.0); JRC Global Surface Water (Pekel ve diğ. 2016) — Microsoft Planetary Computer üzerinden. Yükseklik: Copernicus DEM GLO-30 © DLR e.V., Airbus DS; AB ve ESA. Jeoloji: Macrostrat (CC BY 4.0). Nüfus: Meta/CIESIN HRSL veya WorldPop (CC BY 4.0). Heyelan duyarlılığı: NASA GSFC, Stanley ve Kirschbaum (2017). Aktif faylar: GEM Global Active Faults Database, Styron ve Pagani (2020), CC BY-SA. 3B görüntüleyici: deck.gl (MIT). Üretilen görsellerde atıf zorunludur; poster motoru otomatik ekler.

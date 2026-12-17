@@ -19,6 +19,13 @@ Kaynak kabul ölçütü: yöntem doğru (yönetmelik/yayınla karşılaştırıl
 | Mekânsal istatistik | Moran, LISA, Gi* (esda) | dama ≈ 0, şerit ≈ −0,5, eğim > 0,9 (kraliçe) | uyumlu | `testler/kiyas_analitik.py` |
 | Erişim `erisim` | UNA Gravity (Sevtsuk ve Mekonnen 2012), MPYY Md. 12 | e^(−βd) elle hesap | birebir | `testler/kiyas_analitik.py` |
 | YASS `yeraltisuyu` | OK / RK / IDW, LOOCV | sentetik alan; ortak değişkenli alan | RK < 0,7×OK | `testler/kiyas_analitik.py` |
+| Tasarım spektrumu `tasarim_spektrumu` | TBDY 2018 Tablo 2.1–2.2, Denk. 2.1–2.6, Tablo 3.2 | Verizem örnek raporu (Manisa, ZD); Jeo_Tasima örnek raporu (Muğla, ZD, DD-1…DD-4) | 26/26; SDS/SD1 7 basamak birebir | `testler/kiyas_tbdy_spektrum.py` |
+| Güneş konumu `gunes_konumu` | NOAA (Meeus) | NREL SPA (pvlib 0.16) | yükseklik farkı 0,004°, azimut 0,003° | `testler/kiyas_analitik.py` |
+| Gölge `golge` | kaydırmalı ışın yürütme (Ratti ve Richens 2004) | düz zeminde blok: boy = H/tanα | 34 / 34,64 m (1 m ızgara) | `testler/kiyas_analitik.py` |
+| Pürüzlülük `puruzluluk` | Macdonald ve diğ. (1998) | λp 0,25, λf 0,20 elle hesap | zd/H 0,483, z0/H 0,104 birebir | `testler/kiyas_analitik.py` |
+| Fay büyüklüğü `faylar` | Wells ve Coppersmith (1994) Tablo 2A | SRL 100 km → Mw 7,40 | birebir | `testler/kiyas_analitik.py` |
+| 3B model `kent3d` | CityJSON 2.0 Solid, OBJ, DXF | avlulu L bina: kapalı kabuk, dışa yönlü, hacim = alan × H; deck.gl 9.4 başsız Chrome görüntüsü | birebir; doku yönü ve binaların zemine oturması görsel olarak doğru | `testler/kiyas_analitik.py` |
+| Görünürlük `gorunurluk` | görüş hattı örneklemesi (hücre merkezi uzaklığı) | düz zemin + 10 m duvar: hedef tepesi D ≤ (h − hg)·D_duvar/(H − hg) | 68 / 68,2 m (1 m ızgara) | `testler/kiyas_analitik.py` |
 
 ---
 

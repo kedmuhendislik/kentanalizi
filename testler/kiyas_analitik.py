@@ -8,6 +8,8 @@
 5. Moran's I: dama tahtası ≈ −1, düzgün eğim > 0,9
 6. Gravity indeksi: tek hedefte Σ e^(−βd) değeri elle hesapla aynı
 7. Kriging: doğrusal alan + gürültü → LOOCV RMSE gürültü düzeyinde
+8. Güneş konumu (NOAA) ↔ NREL SPA; 9. gölge boyu H/tanα; 10. Macdonald z0/zd; 11. Wells–Coppersmith
+12. CityJSON kabuğu kapalı/dışa yönlü, hacim; 13. Terrarium yükseklik kodlaması
 
 Çalıştırma: python testler/kiyas_analitik.py
 """
@@ -135,6 +137,93 @@ ok2 = ka._loocv(xs, ys, v2, "OK", "spherical")
 rk2 = ka._loocv(xs, ys, v2, "RK", "spherical", cov)
 kontrol("Regresyon kriging ortak değişken ilişkisini yakalar (RK < OK)", rk2["RMSE_m"] < 0.7 * ok2["RMSE_m"],
         f"RK {rk2['RMSE_m']:.2f}, OK {ok2['RMSE_m']:.2f}")
+
+# 8) Güneş konumu: ekinoks öğlesinde yükseklik = 90 − |φ − δ|; pvlib SPA ile kıyas (kuruluysa)
+lat, lon = 37.8812, 41.1351
+zaman = pd.date_range("2026-03-21 06:00", "2026-03-21 14:00", freq="1min")
+yk, az, dek = ka.gunes_konumu(lat, lon, zaman)
+i = int(np.argmax(yk))
+kontrol("Güneş öğlesi yüksekliği = 90 − |φ − δ|", abs(yk[i] - (90 - abs(lat - dek[i]))) < 0.02,
+        f"{yk[i]:.3f}° / {90 - abs(lat - dek[i]):.3f}°, azimut {az[i]:.2f}°")
+kontrol("21 Mart deklinasyonu ekinoks yakını (|δ| < 0,6°)", abs(dek[i]) < 0.6, f"δ = {dek[i]:.3f}°")
+try:
+    import pvlib
+    sp = pvlib.solarposition.get_solarposition(pd.DatetimeIndex(zaman[::30], tz="UTC"), lat, lon, method="nrel_numpy")
+    y2, a2, _ = ka.gunes_konumu(lat, lon, zaman[::30])
+    fy, fa = np.max(np.abs(y2 - sp["elevation"].to_numpy())), np.max(np.abs(a2 - sp["azimuth"].to_numpy()))
+    kontrol("NOAA uygulaması ↔ NREL SPA (pvlib): fark < 0,05°", fy < 0.05 and fa < 0.05,
+            f"yükseklik {fy:.4f}°, azimut {fa:.4f}°")
+except ImportError:
+    print("  (pvlib yok: SPA kıyası atlandı)")
+
+# 9) Gölge boyu: düz zeminde H yüksekliğinde blok, güneş güneyde 30° → kuzeye H/tan30° gölge
+z = np.zeros((200, 60), "float32")
+z[150:160, 20:40] = 20.0                          # 1 m ızgara; blok kuzey kenarı satır 150
+g = ka._golge_maske(z, 1.0, 30.0, 180.0)
+boy = int(g[:150, 30][::-1].argmin()) if not g[:150, 30].all() else 150
+kontrol("Gölge boyu = H / tan(α)", abs(boy - 20 / math.tan(math.radians(30))) <= 1.0,
+        f"hesap {boy} m, analitik {20 / math.tan(math.radians(30)):.2f} m")
+g2 = ka._golge_maske(z, 1.0, 30.0, 90.0)          # güneş doğuda → gölge batıya
+kontrol("Gölge güneşin karşı yönüne düşer", g2[155, :20].any() and not g2[155, 41:].any())
+
+# 10) Macdonald (1998): λp = 0,25, λf = 0,20 → zd/H = 0,483, z0/H = 0,104 (elle)
+zd, z0 = ka.macdonald(0.25, 0.20, 10.0)
+kontrol("Macdonald zd ve z0 elle hesapla aynı", abs(zd - 4.830) < 0.005 and abs(z0 - 1.0377) < 0.002,
+        f"zd {float(zd):.3f} m, z0 {float(z0):.4f} m")
+_, z0a = ka.macdonald(0.0, 0.0, 10.0)
+kontrol("Boş alanda z0 = 0", float(z0a) == 0.0)
+
+# 11) Wells ve Coppersmith (1994): SRL 100 km, tüm türler → Mw 7,40
+kontrol("Wells–Coppersmith Mw(100 km) = 7,40", abs(float(ka.mw_wells_coppersmith(100, "ALL")) - 7.40) < 1e-9)
+kontrol("Fay türü eşlemesi", [ka._wc_tur(t) for t in ("Dextral", "Sinistral-Reverse", "Reverse", "Normal-Dextral",
+                                                      "Anticline", None)] == ["SS", "SS", "R", "N", "ALL", "ALL"])
+
+# 12) LoD1 CityJSON: avlulu L bina kapalı, dışa yönlü kabuk; hacim = taban alanı × yükseklik
+import geopandas as gpd
+from shapely.geometry import Polygon
+L = Polygon([(0, 0), (30, 0), (30, 10), (10, 10), (10, 30), (0, 30)], [[(2, 2), (6, 2), (6, 6), (2, 6)]])
+bb = gpd.GeoDataFrame({"yukseklik_m": [12.0], "taban_kot": [100.0], "cati_kot": [112.0], "yukseklik_kaynak": ["x"]},
+                      geometry=[L], crs=5258)
+cj = ka._cityjson(bb, 5258, 0, 0, 100)
+V = np.array(cj["vertices"], float) * 0.001
+kabuk = cj["CityObjects"]["bina_1"]["geometry"][0]["boundaries"][0]
+kenar = {}
+hacim = 0.0
+for yuz in kabuk:
+    for hl in yuz:
+        for k in range(len(hl)):
+            a_, b_ = tuple(V[hl[k]]), tuple(V[hl[(k + 1) % len(hl)]])
+            kenar[(a_, b_)] = kenar.get((a_, b_), 0) + 1
+    # yüzey üçgen yelpazesi (delikler ayrı halka; işaretli hacim katkısı toplanır)
+    for hl in yuz:
+        p0 = V[hl[0]]
+        for k in range(1, len(hl) - 1):
+            hacim += np.dot(p0, np.cross(V[hl[k]], V[hl[k + 1]])) / 6.0
+kapali = all(kenar.get((b_, a_), 0) == n for (a_, b_), n in kenar.items())
+kontrol("CityJSON kabuğu kapalı ve tutarlı yönlü (her kenar ters yönde bir kez)", kapali)
+kontrol("Kabuk dışa yönlü, hacim = alan × H", abs(hacim - L.area * 12.0) < 1e-6, f"{hacim:.3f} / {L.area * 12:.3f} m³")
+
+# 13) Terrarium kodlaması gidiş-dönüş (deck.gl çözücüsüyle)
+from PIL import Image
+import io
+zz = np.array([[-12.5, 0.0], [512.3, 1234.75]], "float32")
+im = np.asarray(Image.open(io.BytesIO(ka._terrarium_png(zz)))).astype(float)
+geri = im[..., 0] * 256 + im[..., 1] + im[..., 2] / 256 - 32768
+kontrol("Terrarium PNG gidiş-dönüş < 1/256 m", np.max(np.abs(geri - zz)) < 1 / 256 + 1e-6, f"{np.max(np.abs(geri - zz)):.4f} m")
+
+# 14) Görünürlük: düz zemin + 10 m duvar (20 m uzakta); göz 1,7 m → duvar arkasındaki h yüksekliğindeki hedefin tepesi
+#     (h − 1,7)/D ≥ (10 − 1,7)/20 iken, yani D ≤ (h − 1,7)·20/(10 − 1,7) mesafesine kadar görünür
+z = np.zeros((1, 400), "float32")
+z[0, 20] = 10.0
+gor0 = ka._gorus_alani(np.zeros((1, 400), "float32"), 1.0, 0, 0, 1.7, 0.0)
+kontrol("Engelsiz düz zeminde her hücre görünür", gor0.all())
+gor = ka._gorus_alani(z, 1.0, 0, 0, 1.7, 30.0)          # 30 m yüksek hedefler (ör. kule tepeleri)
+esik = (30 - 1.7) / ((10 - 1.7) / 20)                   # 68,2 m
+son = int(np.nonzero(gor[0, 21:])[0].max()) + 21
+kontrol("Duvar arkası görünürlük sınırı D = (h − hg)·D_duvar/(H − hg)", abs(son - esik) <= 1.0 and gor[0, 21:68].all()
+        and not gor[0, 70:].any(), f"son görünür {son} m, analitik {esik:.1f} m")
+gz = ka._gorus_alani(z, 1.0, 0, 0, 1.7, 0.0)
+kontrol("Duvar arkasında zemin görünmez", not gz[0, 21:].any())
 
 print(f"\n{sum(sonuc)}/{len(sonuc)} analitik kontrol başarılı")
 sys.exit(0 if all(sonuc) else 1)

@@ -1,5 +1,19 @@
 # Sürümler
 
+## 0.24.0 — TBDY spektrumu, aktif faylar ve 3B analizler
+- `tasarim_spektrumu()`: TBDY 2018 Tablo 2.1/2.2 (doğrusal enterpolasyon, uçlarda sabit), SDS/SD1, TA/TB/TL,
+  yatay (Denk. 2.2), düşey (Denk. 2.5–2.6, T ≤ TLD) ve yerdeğiştirme (Denk. 2.4) spektrumu, DTS (Tablo 3.2); ZF için
+  sahaya özel analiz uyarısı. `sivilasma()` ve `rapor()` `Ss` + `zemin_sinifi` kabul eder.
+- `faylar()`: GEM Global Active Faults (CC BY-SA) bir kez Drive'a iner; uzaklık, kayma türü/hızı, eğim, iz uzunluğu,
+  Wells ve Coppersmith (1994) senaryo Mw. `sentez()` fay uzaklığını ekler (≤ 1 km: R8 fay zonu etüdü).
+- 3B: `golge()` güneşlenme süresi (NOAA güneş konumu + kaydırmalı ışın yürütme, bina + yaklaşık zemin), BRE 209
+  açık alan ölçütü; `puruzluluk()` λp, λf, zd, z0 (Macdonald 1998), Davenport sınıfları; `kent3d()` LoD1 model:
+  deck.gl HTML görüntüleyici (arazi ağı + dokulu zemin + binalar), CityJSON 2.0, OBJ, DXF; `gorunurluk()` görüş
+  alanı (çok gözlemcili, karşılıklı kullanım). `sentez()` güneşlenme payını (R9) ve z0'ı ekler.
+- `denetim()`: paket, Drive ve uç nokta denetimi.
+- Testler: TBDY spektrumu 26/26 (Verizem ve Jeo_Tasima raporlarıyla birebir), analitik 43/43 (NREL SPA, gölge boyu,
+  Macdonald, Wells–Coppersmith, CityJSON kapalı kabuk ve hacim, Terrarium, duvar arkası görünürlük), uçtan uca 72/72.
+
 ## 0.23.0 — çevre, kentsel morfometri, sentez ve editoryal ürünler
 - **Ulusal metrik koordinat:** Türkiye'de tüm ölçümler TUREF/TM3'te (EPSG:5253–5259), dışında UTM. Yükseklik
   modeli önbelleği otomatik yeniden hazırlanır. Web Mercator (EPSG:3857) ile yapılan iki tampon hatası düzeltildi
