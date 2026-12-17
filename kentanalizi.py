@@ -5245,6 +5245,20 @@ def _rapor_tam(b, alan, yer, dist, boyut, uydu, senaryo_m, SDS, Mw):
                SDS=SDS, Mw=Mw, onizleme=False, gorsel=f"{r_}/{alan}_{dist}_oncelik.png", tablo=lambda x: x[1].reset_index())
     if sz is not None and len(sz[2]):
         b.append(("12b. Rehber kararları (altıgen bazında)", _tablo_html(sz[2][["hex_no", "kod", "karar", "oncelik", "nufus", "dayanak"]], 60)))
+    if sz is not None:
+        hx_ = sz[0]
+        ciftler = [(x_, y_) for x_, y_ in (("lst_ort", "yogunluk_bsf_%"), ("lst_ort", "ndvi_ort"),
+                                          ("gunes_2saat_pay", "yogunluk_emsal")) if x_ in hx_ and y_ in hx_]
+        icerik = ""
+        for x_, y_ in ciftler[:2]:
+            r__, t_, h_ = _yakala(lambda: iki_degiskenli(hx_, x_, y_, alan=alan, ad=f"{alan}_{dist}_iki_{x_}_{y_}",
+                                                         onizleme=False))
+            icerik += f"<h3>{_html.escape(x_)} × {_html.escape(y_)}</h3>" + _metin_html(t_) + (
+                f"<p class='hata'>{h_}</p>" if h_ else "")
+            if r__ is not None and os.path.exists(r__[1] + ".png"):
+                icerik += _gorsel_html(r__[1] + ".png", 560)
+        if icerik:
+            b.append(("12c. İki değişkenli haritalar (tertil × tertil)", icerik))
 
 
 # ================================================================ 0.24.0
@@ -6706,7 +6720,7 @@ def iki_degiskenli(hx, x, y, palet="pembe_mavi", format="ig", zemin="#f6f3ee", a
     lx.set_ylim(-2.2, 2.2)
     lx.set_aspect("equal")
     fig.text(0.985, 0.01, ATIF, ha="right", va="bottom", fontsize=3.0 * olcek, color="#8a8579").set_gid("atif")
-    hedef = f"{_ck(alan or 'genel', 'poster')}/{ad or ('iki_' + x + '_' + y).replace('%', 'yuzde')}_{palet}_{format}"
+    hedef = f"{_ck(alan or 'genel', 'poster')}/{(ad or ('iki_' + x + '_' + y)).replace('%', 'yuzde')}_{palet}_{format}"
     _kaydet(fig, hedef, zemin, onizleme)
     r = d[[x, y]].corr(method="spearman").iloc[0, 1]
     print(f"İki değişkenli harita: {x} (yatay eksen) × {y} (düşey eksen), tertiller; Spearman ρ = {r:+.2f}. "
