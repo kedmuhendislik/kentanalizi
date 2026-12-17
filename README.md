@@ -114,6 +114,7 @@ ka.harita(ALAN, YER, R)
 | Fonksiyon | Ne yapar |
 |---|---|
 | `golge_poster(alan, yer, dist, tarih, saat, palet)` | Gölge posteri: binalar + verilen andaki gölgeler (mimari gölge etüdü); paletler maket, kiremit, gece, murekkep, okyanus. `poster(tema="golge")` ile de çağrılır |
+| `golge_matrisi(alan, yer, dist)` | Gölge etüdü paftası: 21 Mart / 21 Haziran / 21 Aralık × 09:00 / 12:00 / 15:00, aynı ölçekte 9 panel; gölge boyları tablosu |
 | `golge_animasyon(alan, yer, dist, tarih)` | Gün doğumundan batımına gölge animasyonu (MP4, Reels 9:16), köşede güneş yayı |
 | `sirt_cizgileri(alan, yer, dist, palet)` | Yükselti profillerinden sırt çizgisi posteri (geniş alanda en iyi); `poster(tema="sirt")` |
 | `yonelim_gulu(alan, yer, dist)` / `yonelim_seri({ad: yer})` | Sokak yönelim gülü ve çok yerli karşılaştırma ızgarası (φ düzen göstergesi) |

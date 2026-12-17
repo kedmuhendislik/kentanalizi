@@ -359,6 +359,7 @@ ADIMLAR += [
     ("gorsel_levha_uydusuz", lambda: _gorsel_levha()),
     ("kent3d_gunes_rengi", lambda: ka.kent3d(A, Y, R, renk="gunes", bicimler=("html",), onizleme=False)),
     ("gorsel_ag_mesafe", lambda: _gorsel_ag()),
+    ("gorsel_golge_matrisi", lambda: _gorsel_matris()),
 ]
 for tema in ("isi", "bitki", "su"):
     ADIMLAR.append((f"poster_{tema}", lambda t=tema: ka.poster(A, Y, R, tema=t, format="kare", onizleme=False)))
@@ -544,6 +545,16 @@ def _gorsel_ag():
     # 100 m ızgarada r ağ mesafesi içindeki sokak uzunluğu = 4r²/a → r = 500 m: 10 km
     assert abs(km - 10.0) < 0.6, f.getvalue()
     assert "mesafe_bantlari" in open(ad + ".svg", encoding="utf-8").read()
+
+
+def _gorsel_matris():
+    ad = ka.golge_matrisi(A, Y, R, onizleme=False)
+    svg = open(ad + ".svg", encoding="utf-8").read()
+    assert all(f"panel_{t_}_{s_}" in svg for t_ in ("03-21", "06-21", "12-21") for s_ in ("0900", "1200", "1500"))
+    import pandas as pd
+    m = pd.read_csv(f"{ka.CIKTI}/{A}/tablo/{A}_{R}_golge_matrisi.csv")
+    k = m.set_index(["tarih", "saat"])["golge_boyu_10m"]
+    assert k[("06-21", "12:00")] < k[("03-21", "12:00")] < k[("12-21", "12:00")], k
 
 
 def _levha():

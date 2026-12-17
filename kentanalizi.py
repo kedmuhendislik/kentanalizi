@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.25.0"
+SURUM = "0.25.1"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -6778,4 +6778,78 @@ def ag_mesafe(alan, yer, dist, kaynak=None, esikler=(250, 500, 1000, 1500, 2500)
     uz = np.array([np.hypot(*(s_[1] - s_[0])) for s_ in seg])
     print("Ağ üzerinde erişilen sokak uzunluğu (km): " + ", ".join(
         f"≤{e} m: {uz[np.isfinite(deg) & (deg <= e)].sum() / 1000:.1f}" for e in esikler) + f" → {ad}.png")
+    return ad
+
+
+def golge_matrisi(alan, yer, dist, tarihler=("03-21", "06-21", "12-21"), saatler=("09:00", "12:00", "15:00"),
+                  yil=None, utc_fark=3, palet="maket", format="kare", kat_m=3.0, onizleme=True):
+    """Gölge etüdü paftası: satırlar tarih (varsayılan ekinoks, yaz ve kış gündönümü), sütunlar saat; her panel aynı
+    ölçekte binalar ve o anın gölgeleri (yazısız; mimari gölge etüdü düzeni). → pafta yolu"""
+    from matplotlib.collections import PolyCollection, LineCollection as _LC
+    p = _palet(palet)
+    yil = yil or pd.Timestamp.now().year
+    lat, lon = konum(yer)
+    x0, x1, y0, y1, crs = _pencere(yer, dist, 1.0)
+    b, yol, su = _gorsel_katmanlar(alan, yer, dist, crs, kat_m)
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6 / 2.2
+    m, g = 0.07 * win, 0.025 * win
+    sutun, satir = len(saatler), len(tarihler)
+    boy = min((win - 2 * m - (sutun - 1) * g) / sutun, (hin - 2 * m - (satir - 1) * g) / satir)
+    ox = (win - sutun * boy - (sutun - 1) * g) / 2
+    oy = (hin - satir * boy - (satir - 1) * g) / 2
+    fig = Figure(figsize=(win, hin), facecolor=p["zemin"])
+    renk_golge = _karis(p["zemin"], p["golge"], p["golge_a"])
+    binalar = [np.asarray(q.exterior.coords) for q in b.geometry] if len(b) else []
+    yol_seg, yol_gen = [], []
+    if len(yol):
+        for q, w_ in zip(yol.geometry, _yol_genislik(yol, olcek)):
+            for r_ in getattr(q, "geoms", [q]):
+                yol_seg.append(np.asarray(r_.coords))
+                yol_gen.append(w_)
+    su_poli = [np.asarray(q.exterior.coords) for gg in (su.geometry if len(su) else []) for q in getattr(gg, "geoms", [gg])
+               if q.geom_type == "Polygon"]
+    tablo = []
+    for i, t_ in enumerate(tarihler):
+        for j, saat in enumerate(saatler):
+            tarih = pd.Timestamp(f"{yil}-{t_}")
+            yk, az, _ = gunes_konumu(lat, lon, [_yerel_saat_utc(tarih, saat, utc_fark)])
+            yk, az = float(yk[0]), float(az[0])
+            ax = fig.add_axes([(ox + j * (boy + g)) / win, 1 - (oy + (i + 1) * boy + i * g) / hin, boy / win, boy / hin])
+            ax.set_gid(f"panel_{t_}_{saat.replace(':', '')}")
+            ax.set_facecolor(p["zemin"])
+            ax.set_xlim(x0, x1)
+            ax.set_ylim(y0, y1)
+            ax.set_aspect("equal")
+            ax.set_xticks([])
+            ax.set_yticks([])
+            for sp in ax.spines.values():
+                sp.set_color(_karis(p["zemin"], p["golge"], 0.25))
+                sp.set_linewidth(0.4 * olcek)
+            if su_poli:
+                ax.add_collection(PolyCollection(su_poli, facecolors=p["su"], edgecolors="none", zorder=1))
+            if yol_seg:
+                ax.add_collection(_LC(yol_seg, colors=p["yol"], linewidths=yol_gen, capstyle="round", zorder=2))
+            if yk > 0 and len(b):
+                gol = [np.asarray(q.exterior.coords) for q in _golge_poligonlari(b, yk, az)
+                       if q is not None and q.geom_type == "Polygon"]
+                pc = PolyCollection(gol, facecolors=renk_golge, edgecolors="none", zorder=3)
+                pc.set_gid("golgeler")
+                ax.add_collection(pc)
+            if binalar:
+                ax.add_collection(PolyCollection(binalar, facecolors=p["bina"], edgecolors="none", zorder=4))
+            tablo.append({"tarih": t_, "saat": saat, "yukseklik_aci": round(yk, 1), "azimut": round(az, 1),
+                          "golge_boyu_10m": round(10 / math.tan(math.radians(yk)), 1) if yk > 0 else None})
+    fig.text(1 - m / win, m / hin * 0.45, ATIF, ha="right", va="center", fontsize=6.5 * olcek * 2.2 / 2,
+             color=p["atif"], alpha=0.85).set_gid("atif")
+    pal = palet if isinstance(palet, str) else "ozel"
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_golge_matrisi_{pal}_{format}"
+    _kaydet(fig, ad, p["zemin"], onizleme)
+    t = pd.DataFrame(tablo)
+    t.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_golge_matrisi.csv", index=False, encoding="utf-8-sig")
+    print("Gölge etüdü (satır: tarih, sütun: yerel saat; 10 m binanın gölge boyu):")
+    print(t.pivot(index="tarih", columns="saat", values="golge_boyu_10m").to_string())
+    print(f"→ {ad}.svg | .pdf | .png")
+    print("⚠", GOLGE_GORSEL_NOT)
     return ad
