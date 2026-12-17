@@ -5228,6 +5228,19 @@ def _rapor_tam(b, alan, yer, dist, boyut, uydu, senaryo_m, SDS, Mw):
                   f"{dist} m): <code>ka.kent3d('{alan}', yer, 1000)</code>. Büyük alanda dosyalar telefonda ağırlaşır.</p>"))
     bolum("11f. Görünürlük (merkezden, göz 1,7 m)", gorunurluk, alan, yer, dist, res=max(4, int(round(dist / 200))),
           onizleme=False, gorsel=f"{r_}/{alan}_{dist}_gorunurluk.png")
+    gorseller = [("Güneş yörüngesi", lambda: gunes_yolu(yer, alan=alan, onizleme=False)),
+                 ("Sokak yönelimi", lambda: yonelim_gulu(alan, yer, dist, onizleme=False)),
+                 ("Yürüme mesafesi (ağ)", lambda: ag_mesafe(alan, yer, dist, onizleme=False))]
+    if dist <= 1500:
+        gorseller.append(("Gölge etüdü (21 Mart / Haziran / Aralık × 09–12–15)",
+                          lambda: golge_matrisi(alan, yer, dist, onizleme=False)))
+    icerik = "<p>Yazısız görsel ürünler (SVG/PDF/PNG, poster/ klasörü); metin ve başlık CorelDRAW'da eklenir.</p>"
+    for ad_, f_ in gorseller:
+        yol_, t_, h_ = _yakala(f_)
+        icerik += f"<h3>{_html.escape(ad_)}</h3>" + _metin_html(t_) + (f"<p class='hata'>{h_}</p>" if h_ else "")
+        if yol_ and os.path.exists(str(yol_) + ".png"):
+            icerik += _gorsel_html(str(yol_) + ".png", 560)
+    b.append(("11g. Görsel ürünler", icerik))
     sz = bolum("12. Sentez: tehlike × maruziyet ve kentsel rehber", sentez, alan, yer, dist, boyut, senaryo_m, uydu,
                SDS=SDS, Mw=Mw, onizleme=False, gorsel=f"{r_}/{alan}_{dist}_oncelik.png", tablo=lambda x: x[1].reset_index())
     if sz is not None and len(sz[2]):

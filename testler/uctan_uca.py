@@ -369,7 +369,8 @@ ADIMLAR.append(("rapor_tam", lambda: _rapor_tam()))
 def _rapor_tam():
     h = open(ka.rapor(A, Y, R, esik=8, su_m=400, kapsam="tam"), encoding="utf-8").read()
     for b in ("12. Sentez", "11. Donatı", "8. Yüzey suyu", "10b. Yerel iklim", "9b. Yaz yüzey", "7b. Eş yükselti",
-              "11b. Aktif faylar", "11c. Güneşlenme", "11d. Kentsel pürüzlülük", "11e. 3B kent modeli", "11f. Görünürlük"):
+              "11b. Aktif faylar", "11c. Güneşlenme", "11d. Kentsel pürüzlülük", "11e. 3B kent modeli", "11f. Görünürlük",
+              "11g. Görsel ürünler"):
         assert b in h, b
     assert "class='hata'" not in h.split("7. Arazi")[1], "tam rapor bölümlerinde hata var"
 

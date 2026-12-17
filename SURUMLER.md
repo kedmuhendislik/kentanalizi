@@ -3,6 +3,7 @@
 ## 0.25.1
 - `golge_matrisi()`: gölge etüdü paftası (3 tarih × 3 saat, aynı ölçek) ve gölge boyu tablosu.
 - 3B görüntüleyicide saat kaydırıcısıyla gölge çalışması.
+- `rapor(kapsam="tam")`: 11g Görsel ürünler bölümü (güneş yörüngesi, yönelim gülü, ağ mesafesi, gölge etüdü).
 
 ## 0.25.0 — görselleştirme
 - `golge_poster()`: vektörel gölgeler (ayak izi + güneşin tersine kaydırılmış ayak izinin dışbükey zarfı), beş palet
