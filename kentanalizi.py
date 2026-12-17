@@ -6465,11 +6465,12 @@ SIRT_PALET = {"gece": ("#0e1016", "#ece6d6"), "kagit": ("#efe9dc", "#1b1a1f"), "
 
 
 def sirt_cizgileri(alan, yer, dist, cizgi=72, abart=5.0, palet="gece", format="ig", kenar=0.07, kalinlik=0.7,
-                   yumusat=1.2, onizleme=True):
+                   yumusat=1.2, renk_skala=None, onizleme=True):
     """Yükselti profillerinden sırt çizgisi posteri (kuzeyden güneye, öndeki profil arkadakini örter; yazısız).
 
     cizgi: profil sayısı · abart: en yüksek kabartmanın profil aralığına oranı · palet: gece | kagit | kiremit |
     okyanus | zeytin | (zemin, çizgi) · geniş alan (dist 3–15 km) ve belirgin rölyefte en iyi sonuç verir.
+    renk_skala: çizgiyi yükseltiye göre renklendirir — renk listesi (düşük → yüksek) ya da matplotlib adı ("magma")
     """
     from scipy.ndimage import gaussian_filter, zoom
     zemin, renk = SIRT_PALET[palet] if isinstance(palet, str) else palet
@@ -6490,11 +6491,23 @@ def sirt_cizgileri(alan, yer, dist, cizgi=72, abart=5.0, palet="gece", format="i
     rel = max(zmax - zmin, 1.0)
     x = np.linspace(0, 1, z.shape[1])
     aralik = 1.0
+    cm = None
+    if renk_skala is not None:
+        from matplotlib import colormaps as _cmaps
+        cm = (LinearSegmentedColormap.from_list("sirt", list(renk_skala)) if not isinstance(renk_skala, str)
+              else _cmaps[renk_skala])
     for i, r in enumerate(satir):                        # kuzey (arka) → güney (ön)
         taban = -i * aralik
         yv = taban + abart * aralik * (z[r] - zmin) / rel
         ax.fill_between(x, yv, taban - abart * aralik * 2, color=zemin, lw=0, zorder=2 * i)
-        ax.plot(x, yv, color=renk, lw=kalinlik * olcek, zorder=2 * i + 1, solid_capstyle="round")
+        if cm is None:
+            ax.plot(x, yv, color=renk, lw=kalinlik * olcek, zorder=2 * i + 1, solid_capstyle="round")
+        else:
+            nok = np.column_stack([x, yv])
+            parca = np.stack([nok[:-1], nok[1:]], axis=1)
+            dz = ((z[r][:-1] + z[r][1:]) / 2 - zmin) / rel
+            lc = LineCollection(parca, colors=cm(dz), linewidths=kalinlik * olcek, capstyle="round", zorder=2 * i + 1)
+            ax.add_collection(lc)
     ax.set_xlim(0, 1)
     ax.set_ylim(-(cizgi - 1) * aralik - aralik, abart * aralik + aralik)
     ax.set_axis_off()

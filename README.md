@@ -116,7 +116,7 @@ ka.harita(ALAN, YER, R)
 | `golge_poster(alan, yer, dist, tarih, saat, palet)` | Gölge posteri: binalar + verilen andaki gölgeler (mimari gölge etüdü); paletler maket, kiremit, gece, murekkep, okyanus. `poster(tema="golge")` ile de çağrılır |
 | `golge_matrisi(alan, yer, dist)` | Gölge etüdü paftası: 21 Mart / 21 Haziran / 21 Aralık × 09:00 / 12:00 / 15:00, aynı ölçekte 9 panel; gölge boyları tablosu |
 | `golge_animasyon(alan, yer, dist, tarih)` | Gün doğumundan batımına gölge animasyonu (MP4, Reels 9:16), köşede güneş yayı |
-| `sirt_cizgileri(alan, yer, dist, palet)` | Yükselti profillerinden sırt çizgisi posteri (geniş alanda en iyi); `poster(tema="sirt")` |
+| `sirt_cizgileri(alan, yer, dist, palet, renk_skala)` | Yükselti profillerinden sırt çizgisi posteri (geniş alanda en iyi); çizgiler tek renk ya da yükseltiye göre renk geçişli; `poster(tema="sirt")` |
 | `yonelim_gulu(alan, yer, dist)` / `yonelim_seri({ad: yer})` | Sokak yönelim gülü ve çok yerli karşılaştırma ızgarası (φ düzen göstergesi) |
 | `ag_mesafe(alan, yer, dist, kaynak)` | Sokak ağında yürüme mesafesi bantları (250/500/1000/1500/2500 m; MPYY Madde 12 ile uyumlu) |
 | `gunes_yolu(yer)` | Güneş yörünge diyagramı: 21'lerin gün yolları, gündönümleri, saat eğrileri (analemma) |

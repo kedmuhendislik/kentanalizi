@@ -505,6 +505,9 @@ def _gorsel_anim():
 
 def _gorsel_sirt():
     ad = ka.sirt_cizgileri(A, Y, R, cizgi=40, palet="kiremit", onizleme=False)
+    ad2 = ka.sirt_cizgileri(A, Y, R, cizgi=40, palet=("#0b0d12", "#ffffff"), renk_skala=["#2a3d66", "#d9603b", "#f6e7b0"],
+                            onizleme=False)
+    assert os.path.exists(ad2 + ".png")
     assert os.path.exists(ad + ".png") and ka.poster(A, Y, R, tema="sirt", onizleme=False).endswith("sirt_gece_ig")
 
 

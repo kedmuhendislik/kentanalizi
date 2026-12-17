@@ -2,6 +2,7 @@
 
 ## 0.25.1
 - `golge_matrisi()`: gölge etüdü paftası (3 tarih × 3 saat, aynı ölçek) ve gölge boyu tablosu.
+- `sirt_cizgileri(renk_skala=...)`: yükseltiye göre renk geçişli sırt çizgileri.
 - 3B görüntüleyicide saat kaydırıcısıyla gölge çalışması.
 - `rapor(kapsam="tam")`: 11g Görsel ürünler (güneş yörüngesi, yönelim gülü, ağ mesafesi, gölge etüdü) ve 12c iki
   değişkenli haritalar (yüzey sıcaklığı × bina taban oranı / NDVI).
