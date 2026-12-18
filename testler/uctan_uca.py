@@ -549,6 +549,24 @@ def _gorsel_ag():
     # 100 m ızgarada r ağ mesafesi içindeki sokak uzunluğu = 4r²/a → r = 500 m: 10 km
     assert abs(km - 10.0) < 0.6, f.getvalue()
     assert "mesafe_bantlari" in open(ad + ".svg", encoding="utf-8").read()
+    # kopuk parça: kaynağın yanına ana ağa bağlı olmayan küçük bir yol eklenir → kaynak ana ağa taşınmalı
+    import io as _io2, contextlib as _cl
+    yol = gpd.read_file(ka._vy(A, R, "yol"))
+    from pyproj import Transformer
+    tf = Transformer.from_crs(4326, utm, always_xy=True)
+    x0_, y0_ = tf.transform(Y[1], Y[0])
+    t2 = Transformer.from_crs(utm, 4326, always_xy=True)
+    ada = LineString([t2.transform(x0_ + 30, y0_ + 30), t2.transform(x0_ + 70, y0_ + 30)])
+    yol2 = pd.concat([yol, gpd.GeoDataFrame({"highway": ["service"]}, geometry=[ada], crs=4326)], ignore_index=True)
+    import shutil
+    shutil.copy(ka._vy(A, R, "yol"), "/tmp/_yol_yedek.geojson")
+    yol2.to_file(ka._vy(A, R, "yol"), driver="GeoJSON")
+    f2 = _io2.StringIO()
+    with _cl.redirect_stdout(f2):
+        ka.ag_mesafe(A, Y, R, kaynak=(Y[0] + 30 / 111000, Y[1] + 50 / 88000), onizleme=False)
+    shutil.copy("/tmp/_yol_yedek.geojson", ka._vy(A, R, "yol"))
+    km2 = float(re.search(r"≤500 m: ([0-9.]+)", f2.getvalue()).group(1))
+    assert km2 > 5 and "kopuk" in f2.getvalue(), f2.getvalue()
 
 
 def _gorsel_matris():

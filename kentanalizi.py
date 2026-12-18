@@ -6768,7 +6768,16 @@ def ag_mesafe(alan, yer, dist, kaynak=None, esikler=(250, 500, 1000, 1500, 2500)
     from pyproj import Transformer
     la, lo = kaynak or konum(yer)
     sx, sy = Transformer.from_crs(4326, crs, always_xy=True).transform(lo, la)
-    kok = ids[int(cKDTree(xy).query([sx, sy])[1])]
+    # kaynak, ağın en büyük bağlı parçasına oturtulur: kapalı site/kampüs içi yollar kent ağından kopuk olabilir
+    buyuk = max(nx.connected_components(G), key=len)
+    sec = np.array([n in buyuk for n in ids])
+    adaylar = [n for n, s_ in zip(ids, sec) if s_]
+    mesafe_, i_ = cKDTree(xy[sec]).query([sx, sy])
+    kok = adaylar[int(i_)]
+    yakin_ = cKDTree(xy).query([sx, sy])
+    if ids[int(yakin_[1])] not in buyuk:
+        print(f"Kaynağa en yakın yol kent ağından kopuk (kapalı alan olabilir); kaynak {mesafe_:.0f} m ötedeki ana ağa "
+              "taşındı.")
     d = nx.single_source_dijkstra_path_length(G, kok, cutoff=esikler[-1] * 1.2, weight="length")
     konum_ = dict(zip(ids, map(tuple, xy)))
     seg, deg = [], []
