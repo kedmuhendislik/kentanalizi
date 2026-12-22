@@ -134,6 +134,11 @@ Yenişehir, Bayındır, Çalıtepe) ölçüm ZC iken tahminin ZD kalması.
 | Dinç ve Keskin (2017) — Hasankeyf petrografisi | hakemli makale | **bilgi** | bölgesel stratigrafi (Germav, Gercüş, Hoya, Şelmo) |
 | Kumar ve Swami (2021) — Python for Geospatial Analysis and GIS | düşük nitelikli dergi | **ret** | yazım ve içerik hataları ("GeoPandus", "Shapley"), yöntem içermiyor |
 | TBDY 2018 Ek 16A (16A.1.4, 16A.2, 16A.3) | yönetmelik metni | **kabul** | sondaj önerisi: en az 20 m (16A.1.4d), 1,5 m'de bir SPT (16A.2.1), YASS ölçümü (16A.2.6), sınıflandırma (16A.3.2) |
+| Zheng ve diğ. (2018) JAWRA 54(4) — HAND'den anahtar eğrisi | hakemli makale | **kabul** | `_anahtar_egrisi`; üçgen kesitte analitik Manning ile kıyaslandı |
+| TR-55 (USDA) eğri numarası ve örnek | resmî kılavuz | **kabul** | P 6 in, CN 70 → 2,81 in testte |
+| NWSA 4A (2010), İluh Deresi taşkın riski (dergipark 112003) | hakemli makale, HEC-RAS | **kıyas vakası** | havza 316 km², 2006 debisi ≈ 450 m³/s, 150 ha, > 4.000 bina, > 40.000 kişi; `VAKALAR["batman"]["taskin_olay"]` |
+| dergipark 70302 — İluh kanalı proje debisi 151 m³/s | hakemli makale | **kabul (tek kaynak)** | kanal kapasitesi olarak düşülür; tekerrürü yayında yok |
+| MGM "Maksimum Yağışlar" eşik tablosu; Batman günlük rekoru 69,5 mm (1952–2025) | resmî | **kabul** | yağışın süreye dağıtımı; ERA5 ölçeği |
 
 Ek doğrulamalar (web): Planetary Computer varlık adları ve ölçek katsayıları (Landsat lwir11: 0,00341802 / 149,0 K;
 yansıma 0,0000275 / −0,2), Landsat QA_PIXEL bitleri (USGS), Sentinel-2 işlem temeli 04.00 ofseti (−1000, ESA),

@@ -351,6 +351,9 @@ ADIMLAR += [
     ("sentez_rehber", lambda: _sentez()),
     ("uygunluk", lambda: _uygunluk()),
     ("sondaj_onerisi", lambda: _sondaj_onerisi()),
+    ("taskin", lambda: _taskin()),
+    ("yagis", lambda: _yagis()),
+    ("taskin_sondaj_konum_poster", lambda: _yeni_posterler()),
     ("kesit", lambda: ka.kesit(A, Y, R, aci=0, onizleme=False)),
     ("levha_A2", lambda: _levha()),
 ]
@@ -499,7 +502,19 @@ def _sondaj_onerisi():
         assert s_[0] not in ka._acgozlu(W, G, 3, once=[s_[0]])[0]
     hx, _, _ = ka.uygunluk(A, Y, R, onizleme=False)
     t, eg = ka.sondaj_onerisi(A, Y, R, n=6, hx=hx, onizleme=False)
-    assert len(t) == 6 and t["hex_no"].is_unique and eg["bilgi_yuzde"].is_monotonic_increasing
+    assert len(t) == 6 and t["hex_no"].is_unique and list(t["amac"]) == ["risk"] * 4 + ["temsil"] * 2
+    assert not t["neden"].str.contains("taşkın|fay").any(), "sondajın çözemeyeceği soru gerekçe olamaz"
+    # taşkın göstergesi tek başına sondaj yerini değiştirmez; homojen pay en uzak hücreyi yaklaştırır
+    h_ = hx.copy()
+    h_["tehlike"], h_["fay_km"] = 0, 99.0
+    assert list(ka.sondaj_onerisi(A, Y, R, n=6, hx=h_, onizleme=False)[0]["hex_no"]) == list(t["hex_no"])
+
+    def uzak(v):
+        m_ = v.set_index("hex_no").index
+        c_ = hx.set_index("hex_no").centroid
+        return max(min(c_[k].distance(c_[q]) for q in m_) for k in c_.index)
+    assert uzak(t) <= uzak(ka.sondaj_onerisi(A, Y, R, n=6, hx=hx, homojen=0, onizleme=False)[0])
+    assert eg["bilgi_yuzde"].iloc[-1] > eg["bilgi_yuzde"].iloc[0]
     assert not set(t["hex_no"]) & set(hx.loc[hx["kuyu_sayisi"] > 0, "hex_no"])
     assert t["derinlik_m"].isin([20, 30]).all() and (t["bina_yol_bosluk_m"] >= 5).all()
     b, _, _ = ka._binalar_m(A, Y, R)
@@ -510,6 +525,82 @@ def _sondaj_onerisi():
     d = xm.parse(f"{ka.CIKTI}/{A}/qgis/{A}_{R}_sondaj_onerisi.kml")
     assert len(d.getElementsByTagName("Placemark")) == 6
     ka.sondaj_onerisi_harita(t, hx), ka.sondaj_onerisi_harita(t)
+
+
+def _taskin():
+    from scipy.stats import norm
+    N, W_ = 480, 7200                                    # 14,4 km: batıya akan vadi, su bölümü doğuda 5 km'de
+    xs = (np.arange(N) - N / 2) * 30 + 15
+    XX, YY = np.meshgrid(xs, -xs)
+    zz = 600 + 0.006 * np.where(XX < 5000, XX, 10000 - XX) + np.where(np.abs(YY) < 3500, np.abs(YY) * 0.015, 105 - np.abs(YY) * 0.015)
+    with rasterio.open(ka._vy(A, 6000, "dem", "tif"), "w", driver="GTiff", height=N, width=N, count=1, dtype="float32",
+                       crs=utm, transform=from_origin(cx - W_, cy + W_, 30, 30)) as f:
+        f.write(zz.astype("float32"), 1)
+    gpd.GeoDataFrame({"waterway": ["river"], "name": ["Deneme Deresi"]}, geometry=[LineString([(cx - 6000, cy), (cx + 4000, cy)])],
+                     crs=utm).to_crs(4326).to_file(ka._vy(A, 6000, "akarsu"), driver="GeoJSON")
+    d_ = f"{ka.VERI}/{A}/{A}"
+    pd.DataFrame({"yil": range(1980, 2020), "mm": np.exp(3.5 + 0.35 * norm.ppf((np.arange(40) + 0.5) / 40))}).to_csv(
+        d_ + "_yagis_yillik.csv", index=False)
+    olay = {"ad": "deneme", "debi": 60.0, "havza_km2": 30.0, "alan_ha": 50, "bina": 100, "nufus": 100, "kaynak": "test"}
+    kat, kt, mt = ka.taskin(A, Y, R, havza_dist=6000, kanal={"kapasite": 0.0, "havza_km2": 1e9}, olay=olay, onizleme=False)
+    assert set(kat) == {"100normal", "100doygun", "500normal", "500doygun", "olay"}
+    ana = kt.iloc[0]
+    assert ana["dere"] == "Deneme Deresi" and 25 < ana["havza_km2"] < 60 and not ana["havza_kesik"], ana
+    assert ana["Q100_normal"] < ana["Q500_normal"] < ana["Q500_doygun"] and ana["Q100_normal"] < ana["Q100_doygun"]
+    assert abs(ana["yatak_egimi"] - 0.006) < 0.0015, ana["yatak_egimi"]
+    m_ = mt.set_index("senaryo")
+    assert m_.loc["100normal", "alan_ha"] <= m_.loc["500doygun", "alan_ha"] and m_.loc["500doygun", "bina"] > 0
+    # su yalnız vadi tabanında; kanal kapasitesi düşülünce ana kol kurur
+    k_ = kat["500doygun"]
+    satir_y = k_.transform.f + (np.arange(k_.dizi.shape[0]) + 0.5) * k_.transform.e - cy
+    assert k_.dizi[np.abs(satir_y) < 45].max() > 0.3 and k_.dizi[:, 5][np.abs(satir_y) > 400].max() == 0
+    _, k2, _ = ka.taskin(A, Y, R, havza_dist=6000, kanal={"kapasite": 1e4, "havza_km2": 20.0}, olay=olay, onizleme=False)
+    assert k2.iloc[0]["h500_doygun"] == 0
+    ka.taskin(A, Y, R, havza_dist=6000, kanal={"kapasite": 0.0, "havza_km2": 1e9}, olay=olay, onizleme=False)
+    ka.taskin_harita(kat, kt)
+    # sentez artık debi hesabını kullanır
+    hx, _, _ = ka.sentez(A, Y, R, onizleme=False)
+    assert hx.attrs.get("durum", {}).get("taşkın hesabı") == "var" or "taskin_derinlik" in hx
+    assert (hx["t_taskin"] <= 2).all()
+
+
+def _yagis():
+    d_ = f"{ka.VERI}/yag/yag"
+    os.makedirs(os.path.dirname(d_), exist_ok=True)
+    gun = pd.date_range("1990-01-01", "2020-12-31")
+    mm = np.random.default_rng(2).gamma(0.3, 6, len(gun))
+
+    class Y_:
+        def raise_for_status(self): pass
+        def json(self): return {"daily": {"time": [str(g.date()) for g in gun], "precipitation_sum": list(mm)}}
+    eski, requests.get = requests.get, lambda *a, **k: Y_()
+    try:
+        m = ka.yagis_tekerrur("yag", Y, {"mm": 80.0, "ilk": 1950, "son": 2023})
+    finally:
+        requests.get = eski
+    assert m["yil"] == 31 and 0.7 <= m["olcek"] <= 3
+    # ölçekten sonra 74 yıllık medyan rekor = gözlenen rekor
+    if 0.7 < m["olcek"] < 3:
+        assert abs(m["P"](1 / (1 - 0.5 ** (1 / 74)), 24) / ka.GUNLUK_24S - 80) < 0.1
+    assert m["P"](100, 1) < m["P"](100, 6) < m["P"](100, 24) < m["P"](500, 24)
+    # MGM tablosu verilirse aynen geri üretir
+    from scipy.stats import norm
+    T = [2, 5, 10, 25, 50, 100]
+    pd.DataFrame([[dk] + [round(np.exp(a + 0.3 * norm.ppf(1 - 1 / t)), 3) for t in T] for dk, a in ((60, 2.8), (360, 3.4), (1440, 3.8))],
+                 columns=["sure_dk"] + [str(t) for t in T]).to_csv(d_ + "_yagis_idf.csv", index=False)
+    m = ka.yagis_tekerrur("yag", Y)
+    assert abs(m["P"](100, 6) - np.exp(3.4 + 0.3 * norm.ppf(0.99))) < 0.05 and "MGM" in m["kaynak"]
+
+
+def _yeni_posterler():
+    hx, _, _ = ka.uygunluk(A, Y, R, onizleme=False)
+    on, _ = ka.sondaj_onerisi(A, Y, R, n=5, hx=hx, onizleme=False)
+    yol_ = [ka.taskin_poster(A, Y, R, palet=q, onizleme=False) for q in ka.TASKIN_PALET]
+    yol_ += [ka.sondaj_poster(A, Y, R, on, palet=q, onizleme=False) for q in ka.SONDAJ_PALET]
+    yol_ += [ka.konum_haritasi(A, Y, R, cevre=5000, onizleme=False)]
+    for y_, gid in zip(yol_, ["su_derinligi"] * 2 + ["halkalar"] * 2 + ["<image"]):
+        svg = open(y_ + ".svg", encoding="utf-8").read()
+        assert gid in svg and "atif" in svg and os.path.getsize(y_ + ".png") > 10000, y_
 
 
 def _sahte_fay():

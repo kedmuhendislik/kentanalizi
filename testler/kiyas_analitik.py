@@ -232,5 +232,25 @@ for ay, isaret in ((6, +1), (12, -1)):
     kontrol(f"21.{ay:02d} öğle yüksekliği = 90 − φ {'+' if isaret > 0 else '−'} ε", abs(y_.max() - (90 - lat + isaret * 23.44)) < 0.1,
             f"{y_.max():.2f}° / {90 - lat + isaret * 23.44:.2f}°")
 
+# 16) Taşkın: TR-55 Örnek (P = 6 in, CN 70 → 2,81 in), Kirpich/Mockus elle hesap, üçgen vadide Manning, alansal azaltma
+import math
+q_ = float(ka._scs_akis(6 * 25.4, 70)) / 25.4
+kontrol("SCS akışı: P 6 in, CN 70 → 2,81 in (TR-55)", abs(q_ - 2.81) < 0.01, f"{q_:.3f} in")
+Q_, Tc_, D_, h_ = ka._tepe_debi(10.0, 5000.0, 0.02, 80, lambda T, s_: 60.0, 100)
+tc_el = 0.0195 * 5000 ** 0.77 * 0.02 ** -0.385 / 60
+kontrol("Mockus tepe debisi elle hesapla aynı", abs(Q_ - 0.208 * 10 * h_ / (math.sqrt(tc_el) + 0.6 * tc_el)) < 1e-6 and abs(Tc_ - tc_el) < 1e-9, f"{Q_:.1f} m³/s")
+# hacim korunumu: SCS üçgen hidrograf (taban 2,67·Tp) altındaki hacim = akış derinliği × alan
+tp_ = D_ / 2 + 0.6 * Tc_
+kontrol("Üçgen hidrograf hacmi = akış hacmi (%0,1)", abs(0.5 * Q_ * 2.67 * tp_ * 3600 / (h_ / 1000 * 10e6) - 1) < 1e-3)
+x_ = (np.arange(81) - 40) * 30.0
+hand_ = np.tile(np.abs(x_) / 20, (400, 1)).ravel()
+hs_ = np.array([2.0, 3, 5, 8])
+qe = ka._anahtar_egrisi(hand_, np.full(hand_.size, math.sqrt(1 + 1 / 400)), 400 * 30.0, 0.002, 0.05, 30.0, hs_)
+A_, P_ = 20 * hs_ ** 2, 40 * hs_ * math.sqrt(1 + 1 / 400)
+or_ = qe / (A_ * (A_ / P_) ** (2 / 3) * math.sqrt(0.002) / 0.05)
+kontrol("Sentetik anahtar eğrisi = üçgen kesitte Manning (h ≥ 5 m, %1)", np.all(np.abs(or_[2:] - 1) < 0.01), str(np.round(or_, 3)))
+kontrol("Aynı eğri h = 2–3 m'de %25 içinde (30 m ızgara sınırı)", np.all(np.abs(or_[:2] - 1) < 0.25))
+kontrol("Alansal azaltma: noktada 1, alanla azalır", abs(ka._alansal(0, 4) - 1) < 1e-12 and ka._alansal(300, 4) < ka._alansal(50, 4) < 1)
+
 print(f"\n{sum(sonuc)}/{len(sonuc)} analitik kontrol başarılı")
 sys.exit(0 if all(sonuc) else 1)

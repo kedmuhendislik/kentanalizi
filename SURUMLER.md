@@ -1,5 +1,13 @@
 # Sürümler
 
+## 0.30.0 — dere taşkın hesabı, sondaj önerisi düzeltmesi, yeni posterler
+- `sondaj_onerisi`: taşkın ve fay uzaklığı ağırlıktan çıktı (sondaj bu soruları çözmez); yerine sıvılaşma, zemin, şev ve çökme
+  soruları. Noktaların %30'u (`homojen`) en boş kalan bölgelere ayrılır; `amac` sütunu risk/temsil ayrımını gösterir.
+- `taskin()`, `taskin_harita()`, `yagis_tekerrur()`: yağış → debi → su derinliği; havza kareyle sınırlı değil (30 km'ye kadar aranır).
+  100/500 yıl, normal/doygun zemin; kanal kapasitesi; gözlenmiş taşkınla kıyas (Batman 2006). Sentez ve uygunluk, hesap varsa
+  HAND senaryosu yerine 500 yıllık doygun zemin sonucunu kullanır.
+- Yazısız posterler: `taskin_poster`, `sondaj_poster`, `konum_haritasi` (posterin kapsadığı alanı çevresiyle gösterir).
+
 ## 0.29.0 — sondaj yeri önerisi
 - `sondaj_onerisi(alan, yer, dist, n)`, `sondaj_onerisi_harita()`: n sondajın en çok belirsizlik gidereceği yerler; nüfus × tehlike
   ağırlığı, mevcut kuyular, zemin/topoğrafya birimi. Bina, yol, su ve demiryolundan uzak nokta; derinlik ve deneyler TBDY Ek 16A.
