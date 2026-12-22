@@ -349,6 +349,7 @@ ADIMLAR += [
     ("gorunurluk", lambda: _gorunur()),
     ("denetim", lambda: ka.denetim(ag=False)),
     ("sentez_rehber", lambda: _sentez()),
+    ("uygunluk", lambda: _uygunluk()),
     ("kesit", lambda: ka.kesit(A, Y, R, aci=0, onizleme=False)),
     ("levha_A2", lambda: _levha()),
 ]
@@ -431,6 +432,46 @@ def _sentez():
     assert (hd["t_taskin"] == 3).sum() >= 1, "DSİ sınırı düzey 3 vermeli"
     assert (hx["t_fay"] == 2).any() and "R8" in set(kt["kod"]), "fay bandı/rehber R8 yok"
     ka.sentez_harita(hx)
+
+
+def _uygunluk():
+    hx, oz, ih = ka.uygunluk(A, Y, R, onizleme=False)
+    assert oz["hucre"].sum() == len(hx) and set(hx["uygunluk"]) <= set(ka.UYG_DURUM)
+    assert not (hx["uygunluk"].isin(["uygun", "uygun değil"])).any(), "DSİ ve etüt yokken uygun / uygun değil denemez"
+    assert {"DSİ taşkın görüşü", "sondaj ve laboratuvar", "fay zonu etüdü"} <= set(ih["gereken_veri"])
+    ka.uygunluk_harita(hx)
+    d = f"{ka.VERI}/{A}/{A}"
+    # DSİ sınırı: bir hücre UOA-3 olur
+    h0 = hx[hx["taskin_pay"] > 0.5].iloc[[0]]
+    h0[["geometry"]].to_crs(4326).to_file(d + "_dsi_taskin.geojson", driver="GeoJSON")
+    # onaylı etüt: iki hücre; resmî sınıf öne geçer, araçla çelişki gerekçeye yazılır
+    e2 = hx[~hx["hex_no"].isin(h0["hex_no"])].iloc[[0, 1]].assign(sinif=["ÖA-5.1", "UA-2"])
+    e2[["sinif", "geometry"]].to_crs(4326).to_file(d + "_etut.geojson", driver="GeoJSON")
+    h2, _, _ = ka.uygunluk(A, Y, R, onizleme=False)
+    os.remove(d + "_dsi_taskin.geojson"), os.remove(d + "_etut.geojson")
+    h2 = h2.set_index("hex_no")
+    a = h2.loc[h0["hex_no"].iloc[0]]
+    assert a["uygunluk"] == "uygun değil" and "UOA-3" in a["uygunluk_kod"], a["uygunluk_kod"]
+    b, c = (h2.loc[n] for n in e2["hex_no"])
+    assert (b["uygunluk"], b["uygunluk_kod"], c["uygunluk"], c["uygunluk_kod"]) == ("önlemli", "ÖA-5.1", "uygun", "UA-2")
+    # kurallar tek tek (yapay hücreler)
+    n = 9
+    t = gpd.GeoDataFrame({"hex_no": range(n), "egim_maks": [2, 16, 31, 2, 2, 2, 2, 2, 2], "taskin_pay": [0, 0, 0, .3, .1, 0, 0, 0, 0],
+                          "lpi_maks": [np.nan] * 5 + [8, 3, np.nan, np.nan], "yass_ort": [np.nan] * 7 + [2.5, np.nan],
+                          "zemin_sinifi": ["ZC"] * 8 + ["ZE"], "fay_km": [50.0] * n},
+                         geometry=[Point(i * 1e5, 0).buffer(100) for i in range(n)], crs=5258)
+    s_ = ka._uygunluk_ata(t, "yok", 5258)
+    assert list(s_["uygunluk_kod"]) == ["–", "ÖA-2.1", "AJE", "ÖA-3", "–", "ÖA-1.1", "–", "ÖA-5.3", "ÖA-5.1"], list(s_["uygunluk_kod"])
+    assert s_["uygunluk"].iloc[0] == "veri yetersiz" and "sondaj ve laboratuvar" in s_["uygunluk_eksik"].iloc[0]
+    # kuyu + DSİ var: ZC hücre uygun; SPT'si eksik ZD hücre ve fay verisi olmayan hücre uygun OLAMAZ
+    u = t.iloc[[0, 1, 2]].copy()
+    u["egim_maks"], u["dsi_taskin_pay"], u["zemin_sinifi"] = 2.0, 0.0, ["ZC", "ZD", "ZC"]
+    u["yass_ort"], u["lpi_maks"], u["fay_km"] = [np.nan, 8.0, np.nan], np.nan, [50, 50, np.nan]
+    os.makedirs(f"{ka.VERI}/uyg", exist_ok=True)
+    c4 = u.geometry.centroid.to_crs(4326)
+    pd.DataFrame({"kuyu": ["a", "b", "c"], "enlem": c4.y.values, "boylam": c4.x.values}).to_csv(f"{ka.VERI}/uyg/uyg_sondaj.csv", index=False)
+    v = ka._uygunluk_ata(u, "uyg", 5258)
+    assert list(v["uygunluk"]) == ["uygun", "veri yetersiz", "veri yetersiz"], list(v["uygunluk"])
 
 
 def _sahte_fay():

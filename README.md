@@ -129,6 +129,7 @@ ka.harita(ALAN, YER, R)
 
 | Fonksiyon | İş |
 |---|---|
+| `uygunluk(alan, yer, dist)` / `uygunluk_harita(hx)` | **Yerleşime uygunluk ön sınıflaması** (UA/ÖA/AJE/UOA): gerekçe, madde ve gereken veri; onaylı etüt ve DSİ sınırı eklenebilir |
 | `sentez(alan, yer, dist)` | Zemin–su–topoğrafya–kent–fay–güneş birleşimi: ÖA/UOA ön etiketleri, tehlike × maruziyet matrisi, **kentsel rehber kararları** (R1–R7) |
 | `sentez_harita(hx)` | Öncelik haritası (etiket ve kararlar üstünde) |
 | `kesit(alan, yer, dist, aci)` | Kentsel kesit: zemin çizgisi, binalar, sokaklar, 30 m zemin sınıfı bandı, YASS, taşkın derinliği |

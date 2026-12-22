@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.27.0"
+SURUM = "0.28.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -4339,7 +4339,7 @@ ONCELIK = {0: {1: "düşük", 2: "düşük", 3: "düşük"}, 1: {1: "düşük", 
 ONCELIK_RENK = {"düşük": "#d9d4c7", "orta": "#f0c66e", "yüksek": "#d9603b", "çok yüksek": "#8b1e2d", "boş": "#f4f2ec"}
 REHBER = {
     "R1": ("Ayrıntılı etüt şartı", "Tehlike düzeyi 3: yoğunluk artışı ve yeni yapılaşma öncesi imar planına esas "
-           "jeolojik-jeoteknik etütle ÖA/UOA sınıfı kesinleştirilmeli.", "ÇŞB 2015 Esaslar, ÖA/UOA tanımları"),
+           "jeolojik-jeoteknik etütle ÖA/UOA sınıfı kesinleştirilmeli.", "MPYY Madde 21(6)–(7); Etüt Esasları (30.01.2015)"),
     "R2": ("Zemin iyileştirme önceliği", "Sıvılaşma ya da yumuşak zemin göstergesi ile yüksek maruziyet bir arada: "
            "mevcut yapı stokunda zemin–yapı incelemesi ve iyileştirme programı.", "TBDY 2018 16.6; Tablo 16.1"),
     "R3": ("Taşkın önlemi", "Taşkın senaryosunda bina var: DSİ ile dere yatağı ıslahı koordinasyonu; yeni yapılarda "
@@ -4352,7 +4352,7 @@ REHBER = {
     "R6": ("Sokak kanyonu ısıl stresi", "Ortalama H/W ≥ 1 ve ısı kümelenmesi: gölgeleme, açık renkli yüzey, "
            "havalandırma koridoru.", "Oke (1988) kanyon geometrisi; Gi*"),
     "R7": ("Yamaç yapılaşması", "Eğim ≥ 15° alanda yapı var: şev duraylılığı, yüzey drenajı ve kazı-dolgu denetimi.",
-           "ÇŞB 2015 Esaslar ÖA-2.1"),
+           "Etüt Esasları (30.01.2015) ÖA-2.1"),
     "R8": ("Aktif fay yakını", "Aktif fay izine 1 km'den yakın ve yerleşik: fay zonu (hendek/jeofizik) etüdü; fay "
            "konumu kesinleşmeden yoğunluk artışı ve kritik yapı kararı verilmemeli.", "GEM GAF-DB (Styron ve Pagani 2020)"),
     "R9": ("Güneşlenme yetersizliği", "21 Mart'ta açık zeminin yarısından azı ≥ 2 saat güneş alıyor: yeni yapılarda "
@@ -4363,6 +4363,207 @@ FAY_ESIK_KM = 1.0
 
 def _kat_sinif(kat):
     return pd.cut(kat, [0, 2, 5, 9, 1e9], labels=["1–2 kat", "3–5 kat", "6–9 kat", "10+ kat"])
+
+
+# ================================================================ YERLEŞİME UYGUNLUK ÖN SINIFLAMASI
+# Sınıf kodları ve başlıkları: "İmar Planına Esas Jeolojik-Jeoteknik ve Mikrobölgeleme Etüt Raporlarında Uygulamalara
+# İlişkin Esaslar" (30.01.2015; 19.08.2008 tarih ve 10337 sayılı Genelge ile birlikte uygulanır; ÇŞB Antalya İl Müdürlüğü
+# yayını). Zorunluluk: Mekânsal Planlar Yapım Yönetmeliği Madde 21(6)–(7) (RG 07.06.2024, 32569 değişikliği).
+# Resmî metin SAYISAL EŞİK VERMEZ; sınıfı etüdü yapan mühendisler belirler. UYG_ESIK aracın eleme ölçütleridir.
+UYG_SINIF = {
+    "UA-1": "Uygun alan: zemin ortamlar", "UA-2": "Uygun alan: kaya ortamlar",
+    "ÖA-1.1": "Sıvılaşma tehlikesi", "ÖA-1.2": "Diri fayların tetiklediği ikincil yüzey deformasyonu",
+    "ÖA-2.1": "Önlem alınabilir stabilite sorunlu alan", "ÖA-2.2": "Önlem alınabilir kaya düşmesi",
+    "ÖA-2.3": "Önlem alınabilir heyelan ve kaya düşmesi (kompleks)", "ÖA-2.4": "Önlem alınabilir erime boşlukları",
+    "ÖA-3": "Su baskını", "ÖA-4": "Çığ düşmesi", "ÖA-5.1": "Şişme, oturma, taşıma gücü sorunları",
+    "ÖA-5.2": "Dolgu alanlar", "ÖA-5.3": "Yüksek yeraltı suyu",
+    "AJE": "Ayrıntılı jeoteknik etüt gerektiren alan",
+    "UOA-1.1": "Diri fay yüzey faylanması tehlike bölgesi", "UOA-1.2": "Yanal yayılma",
+    "UOA-2.1": "Heyelan", "UOA-2.2": "Kaya düşmesi", "UOA-2.3": "Heyelan ve kaya düşmesi (kompleks)",
+    "UOA-2.4": "Çökme (karstik boşluk, tasman)", "UOA-3": "Taşkın alanı", "UOA-4": "Çığ düşmesi"}
+UYG_DISI = ("ÖA-1.2", "ÖA-2.2", "ÖA-2.3", "ÖA-4", "ÖA-5.2", "UOA-1.2", "UOA-2.1", "UOA-2.2", "UOA-2.3", "UOA-4")
+UYG_ESIK = {"egim_oa": 15.0, "egim_aje": 30.0, "lpi_oa": 5.0, "yass_m": 3.0, "taskin_pay": 0.25, "dsi_uoa": 0.25,
+            "fay_km": 1.0}
+UYG_DURUM = {"uygun değil": "#7a1f16", "ayrıntılı etüt": "#c4573a", "önlemli": "#e8c078", "veri yetersiz": "#c9cdd0",
+             "uygun": "#7fa98a"}
+UYG_NOT = ("Bu bir ön sınıflamadır; resmî yerleşime uygunluk sınıfı değildir. Resmî esaslar sınıfları tanımlar, sayısal eşik "
+           "vermez; eşikler aracın eleme ölçütleridir. Sınıf yalnız onaylı imar planına esas etütle kesinleşir (MPYY 21/6–7).")
+
+
+def _uygunluk_ata(hx, alan, crs, durum=None):
+    """Sentez göstergelerinden hücre bazında yerleşime uygunluk ön sınıfı, gerekçe ve eksik veri listesi."""
+    durum = {} if durum is None else durum
+    E = UYG_ESIK
+
+    def sut(c, v=np.nan):
+        return hx[c] if c in hx.columns else pd.Series(v, index=hx.index)
+
+    kuyu = pd.Series(0, index=hx.index)
+    sisme_max = pd.Series(None, index=hx.index, dtype=object)
+    sd, lb = f"{VERI}/{alan}/{alan}_sondaj.csv", f"{VERI}/{alan}/{alan}_lab.csv"
+    if os.path.exists(sd):
+        try:
+            t = _tablo_oku(sd, ["enlem", "boylam"]).dropna(subset=["enlem", "boylam"]).drop_duplicates("kuyu")
+            g = gpd.GeoDataFrame(t[["kuyu"]], geometry=gpd.points_from_xy(t["boylam"], t["enlem"]), crs=4326).to_crs(crs)
+            j = gpd.sjoin(g, hx[["hex_no", "geometry"]], predicate="within")
+            kuyu = hx["hex_no"].map(j.groupby("hex_no").size()).fillna(0).astype(int)
+            if os.path.exists(lb):
+                with _ctx.redirect_stdout(_io.StringIO()):
+                    ss = sisme(lb)
+                ss["_d"] = ss["olculen_sinif"].where(ss["olculen_sinif"].notna(), ss["uzlasi"])
+                ss["_s"] = ss["_d"].map(lambda v: _DERECE.index(v) if v in _DERECE else -1)
+                m = j.merge(ss[["kuyu", "_s"]], on="kuyu").groupby("hex_no")["_s"].max()
+                sisme_max = hx["hex_no"].map(m)
+        except Exception as ex:
+            durum["uygunluk/sondaj"] = f"okunamadı ({type(ex).__name__})"
+    hx["kuyu_sayisi"] = kuyu
+    # onaylı etüt haritası: resmî sınıf her şeyin önündedir
+    resmi = pd.Series(None, index=hx.index, dtype=object)
+    et = f"{VERI}/{alan}/{alan}_etut.geojson"
+    if os.path.exists(et):
+        g = gpd.read_file(et).to_crs(crs)
+        if "sinif" not in g:
+            raise ValueError(f"{et}: 'sinif' sütunu gerekir (ör. ÖA-5.1).")
+        kes = gpd.overlay(g[["sinif", "geometry"]], hx[["hex_no", "geometry"]], how="intersection")
+        kes["a"] = kes.area
+        pay = kes.groupby(["hex_no", "sinif"])["a"].sum().reset_index()
+        top = pay.sort_values("a", ascending=False).drop_duplicates("hex_no").set_index("hex_no")
+        ha = dict(zip(hx["hex_no"], hx.area))
+        resmi = hx["hex_no"].map({h: r["sinif"] for h, r in top.iterrows() if r["a"] >= 0.5 * ha[h]})
+        durum["onaylı etüt"] = "var"
+    hx["etut_sinifi"] = resmi
+    dsi_var = "dsi_taskin_pay" in hx.columns
+    dr, kd, gr, ek = [], [], [], []
+    em, tp, dp, lpi, ya, fk, ck = (sut(c) for c in ("egim_maks", "taskin_pay", "dsi_taskin_pay", "lpi_maks", "yass_ort", "fay_km", "cokme"))
+    zs = sut("zemin_sinifi", None)
+    for i in hx.index:
+        b, n = [], []                                    # b: (kod, düzey, gerekçe); n: eksik veri
+        if dp[i] >= E["dsi_uoa"]:
+            b.append(("UOA-3", "uygun değil", f"hücrenin %{100 * dp[i]:.0f}'i DSİ taşkın sınırında"))
+        elif dp[i] > 0:
+            b.append(("ÖA-3", "önlemli", f"hücrenin %{100 * dp[i]:.0f}'i DSİ taşkın sınırında"))
+        elif tp[i] >= E["taskin_pay"]:
+            b.append(("ÖA-3", "önlemli", f"dere yükselme senaryosunda payı %{100 * tp[i]:.0f}; UOA-3 olup olmadığı DSİ verisiyle"))
+        if em[i] >= E["egim_aje"]:
+            b.append(("AJE", "ayrıntılı etüt", f"en çok eğim {em[i]:.0f}°; ÖA-2.1 / UOA-2.1 ayrımı şev analiziyle"))
+        elif em[i] >= E["egim_oa"]:
+            b.append(("ÖA-2.1", "önlemli", f"en çok eğim {em[i]:.0f}°"))
+        if em[i] >= E["egim_oa"]:
+            n.append("şev duraylılık analizi")
+        if lpi[i] > E["lpi_oa"]:
+            b.append(("ÖA-1.1", "önlemli", f"LPI {lpi[i]:.1f} (SPT)"))
+        elif pd.isna(lpi[i]) and zs[i] in ("ZD", "ZE") and ya[i] <= 20:
+            n.append("sıvılaşma için SPT")
+        if ck[i] in ("orta", "yüksek"):
+            b.append(("AJE" if ck[i] == "yüksek" else "ÖA-2.4", "ayrıntılı etüt" if ck[i] == "yüksek" else "önlemli",
+                      f"çökme inceleme önceliği {ck[i]}; ÖA-2.4 / UOA-2.4 ayrımı jeofizik ve sondajla"))
+            n.append("jeofizik (ERT)")
+        if sisme_max[i] is not None and pd.notna(sisme_max[i]) and sisme_max[i] >= _DERECE.index("yüksek"):
+            b.append(("ÖA-5.1", "önlemli", f"şişme derecesi {_DERECE[int(sisme_max[i])]} (laboratuvar)"))
+        elif zs[i] == "ZE":
+            b.append(("ÖA-5.1", "önlemli", "yumuşak zemin göstergesi (eğimden kestirilen ZE)"))
+        if ya[i] <= E["yass_m"]:
+            b.append(("ÖA-5.3", "önlemli", f"yeraltı suyu derinliği {ya[i]:.1f} m"))
+        if fk[i] <= E["fay_km"]:
+            b.append(("AJE", "ayrıntılı etüt", f"aktif fay izi {fk[i]:.1f} km; UOA-1.1 olup olmadığı fay zonu etüdüyle"))
+            n.append("fay zonu etüdü")
+        if pd.isna(fk[i]):
+            n.append("diri fay verisi")
+        if pd.isna(em[i]):
+            n.append("eğim verisi")
+        if not dsi_var:
+            n.append("DSİ taşkın görüşü")
+        if not kuyu[i]:
+            n.append("sondaj ve laboratuvar")
+        if isinstance(resmi[i], str):
+            k0 = resmi[i].strip().upper().replace("OA-", "ÖA-").replace("UÖA", "UOA")
+            d = "uygun değil" if k0.startswith("UOA") else "ayrıntılı etüt" if k0.startswith("AJE") else \
+                "önlemli" if k0.startswith("ÖA") else "uygun"
+            fark = sorted({x[0] for x in b if x[0] != k0})
+            dr.append(d), kd.append(k0), ek.append("")
+            gr.append("onaylı etüt haritası" + (f"; araç ayrıca {', '.join(fark)} göstergesi buldu" if fark else ""))
+            continue
+        sira = ["uygun değil", "ayrıntılı etüt", "önlemli"]
+        d = next((x for x in sira if any(y[1] == x for y in b)), None)
+        if d is None:                                    # gösterge yok: yalnız veri tamsa "uygun"
+            d = "veri yetersiz" if n else "uygun"
+        dr.append(d)
+        kd.append(", ".join(dict.fromkeys(x[0] for x in b)) or ("UA" if d == "uygun" else "–"))
+        gr.append("; ".join(x[2] for x in b) or ("gösterge yok, gereken veriler var" if d == "uygun" else
+                                                 "gösterge yok, ama uygun demek için veri eksik"))
+        ek.append(", ".join(dict.fromkeys(n)))
+    hx["uygunluk"], hx["uygunluk_kod"], hx["uygunluk_gerekce"], hx["uygunluk_eksik"] = dr, kd, gr, ek
+    hx["on_uygunluk"] = [f"{a}: {b_}" if b_ != "–" else a for a, b_ in zip(dr, kd)]
+    return hx
+
+
+def uygunluk(alan, yer, dist, boyut=250, hx=None, onizleme=True, **sentez_ayar):
+    """Yerleşime uygunluk ön sınıflaması → (altıgenler, sınıf özeti, veri ihtiyacı listesi).
+
+    Durumlar: uygun değil (UOA) | ayrıntılı etüt (AJE) | önlemli (ÖA) | uygun (UA) | veri yetersiz.
+    Araç, sondaj ve DSİ verisi olmayan hücreye hiçbir zaman "uygun" demez.
+    hx: ka.sentez çıktısı (verilmezse çalıştırılır). İsteğe bağlı resmî veriler (veri/<alan>/ klasörü):
+      <alan>_etut.geojson        onaylı etüdün yerleşime uygunluk poligonları, 'sinif' sütunu (ör. ÖA-5.1); önceliklidir
+      <alan>_dsi_taskin.geojson  DSİ taşkın yayılım sınırı
+      <alan>_sondaj.csv, <alan>_lab.csv  sondaj/SPT ve kıvam limitleri
+    """
+    if hx is None:
+        with _ctx.redirect_stdout(_io.StringIO()):
+            hx, _, _ = sentez(alan, yer, dist, boyut, onizleme=False, **sentez_ayar)
+    ha, nuf = hx.area / 1e4, hx["nufus"] if "nufus" in hx else pd.Series(np.nan, index=hx.index)
+    d = pd.DataFrame({"durum": hx["uygunluk"], "ha": ha, "nufus": nuf})
+    oz = d.groupby("durum").agg(hucre=("ha", "size"), alan_ha=("ha", "sum"), nufus=("nufus", "sum"))
+    oz = oz.reindex([k for k in UYG_DURUM if k in oz.index]).round(0).reset_index()
+    kod = hx.assign(kod=hx["uygunluk_kod"].str.split(", ")).explode("kod")
+    kt = kod[kod["kod"] != "–"].groupby("kod").size().rename("hucre").reset_index()
+    kt["tanim"] = kt["kod"].map({**UYG_SINIF, "UA": "Uygun alan (UA-1/UA-2 ayrımı sondajla)"})
+    ek = hx.assign(v=hx["uygunluk_eksik"].str.split(", ")).explode("v")
+    ek = ek[ek["v"].fillna("") != ""]
+    ih = ek.groupby("v").agg(hucre=("hex_no", "nunique"), nufus=("nufus", "sum") if "nufus" in ek else ("hex_no", "size"))
+    ih = ih.sort_values("hucre", ascending=False).round(0).reset_index().rename(columns={"v": "gereken_veri"})
+    kok = f"{_ck(alan, 'tablo')}/{alan}_{dist}_uygunluk"
+    sut = [c for c in ("hex_no", "uygunluk", "uygunluk_kod", "uygunluk_gerekce", "uygunluk_eksik", "etut_sinifi", "kuyu_sayisi", "nufus") if c in hx]
+    hx[sut].to_csv(kok + ".csv", index=False, encoding="utf-8-sig")
+    ih.to_csv(kok + "_veri_ihtiyaci.csv", index=False, encoding="utf-8-sig")
+    hx[sut + ["geometry"]].to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{alan}_{dist}_uygunluk.geojson", driver="GeoJSON")
+    print("Yerleşime uygunluk ön sınıfı:")
+    print(oz.to_string(index=False))
+    if len(kt):
+        print("\nGösterge bulunan sınıflar (bir hücrede birden çok olabilir):")
+        print(kt.to_string(index=False))
+    if len(ih):
+        print("\nSınıfın kesinleşmesi için gereken veri:")
+        print(ih.to_string(index=False))
+    print("\nAçık veriyle değerlendirilemeyen sınıflar:", ", ".join(UYG_DISI))
+    print("Eleme ölçütleri:", f"eğim ≥ {UYG_ESIK['egim_oa']:g}° ÖA-2.1, ≥ {UYG_ESIK['egim_aje']:g}° AJE; LPI > {UYG_ESIK['lpi_oa']:g} ÖA-1.1;",
+          f"yeraltı suyu ≤ {UYG_ESIK['yass_m']:g} m ÖA-5.3; taşkın senaryosu payı ≥ %{100 * UYG_ESIK['taskin_pay']:.0f} ÖA-3; fay ≤ {UYG_ESIK['fay_km']:g} km AJE")
+    print("⚠", UYG_NOT)
+    fig = Figure(figsize=(6.4, 5.2), facecolor="white")
+    ax = fig.add_axes([0.01, 0.02, 0.8, 0.96])
+    hx.plot(ax=ax, color=hx["uygunluk"].map(UYG_DURUM), edgecolor="white", linewidth=0.3)
+    ax.set_axis_off()
+    from matplotlib.patches import Patch
+    fig.legend(handles=[Patch(color=UYG_DURUM[r.durum], label=f"{r.durum} ({r.hucre:.0f})") for r in oz.itertuples()],
+               loc="center right", fontsize=8, frameon=False)
+    hedef = f"{_ck(alan, 'raster')}/{alan}_{dist}_uygunluk.png"
+    fig.savefig(hedef, dpi=160)
+    if onizleme:
+        _onizle(hedef)
+    return hx, oz, ih
+
+
+def uygunluk_harita(hx):
+    """Uygunluk hücreleri etkileşimli harita: üstüne gelince sınıf, gerekçe ve gereken veri görünür."""
+    g = hx.to_crs(4326)
+    x0, y0, x1, y1 = g.total_bounds
+    m = folium.Map(location=[(y0 + y1) / 2, (x0 + x1) / 2], zoom_start=14, tiles=None)
+    folium.TileLayer(ALTLIKLAR["Açık gri"], attr="Esri | " + ATIF, name="Açık gri").add_to(m)
+    ad = {"hex_no": "Hücre", "uygunluk": "Durum", "uygunluk_kod": "Sınıf", "uygunluk_gerekce": "Gerekçe", "uygunluk_eksik": "Gereken veri"}
+    folium.GeoJson(g[list(ad) + ["geometry"]].to_json(),
+                   style_function=lambda f: {"fillColor": UYG_DURUM.get(f["properties"]["uygunluk"], "#ccc"), "color": "#fff",
+                                             "weight": 0.5, "fillOpacity": 0.7},
+                   tooltip=folium.GeoJsonTooltip(fields=list(ad), aliases=list(ad.values()))).add_to(m)
+    return m
 
 
 def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=True, SDS=None, Mw=7.5,
@@ -4524,25 +4725,7 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
     GOSTERGE = {"t_egim": "eğim", "t_taskin": "taşkın", "t_zemin": "zemin", "t_sivilasma": "sıvılaşma", "t_cokme": "çökme", "t_fay": "fay"}
     hx["belirleyen"] = [", ".join(ad for c, ad in GOSTERGE.items() if v[c] >= min(max(v.values()), 2) and v[c] > 0) or None
                         for v in T.to_dict("records")]
-    etiket = []
-    for r in hx.itertuples():
-        e = []
-        if r.t_sivilasma >= 2:
-            e.append("ÖA-1.1 sıvılaşma")
-        elif r.t_sivilasma == 1:
-            e.append("TBDY 16.6.1 sıvılaşma incelemesi")
-        if r.t_egim >= 2:
-            e.append("ÖA-2.1 duraylılık")
-        if r.t_cokme >= 2:
-            e.append("ÖA-2.4 erime boşluğu")
-        if r.t_taskin >= 2:
-            e.append("ÖA-3/UOA-3 taşkın")
-        if r.t_zemin == 2:
-            e.append("yumuşak zemin (ZE)")
-        if r.t_fay >= 2:
-            e.append("aktif fay yakını (fay zonu etüdü)")
-        etiket.append("; ".join(e) if e else "UA adayı (gösterge yok)")
-    hx["on_uygunluk"] = etiket
+    hx = _uygunluk_ata(hx, alan, crs, durum)
     # maruziyet
     m_deg = sut("nufus") if "nufus" in hx and hx["nufus"].sum() > 0 else sut("yogunluk_emsal")
     hx["maruziyet_olcu"] = m_deg
@@ -4673,7 +4856,7 @@ def sentez_harita(hx):
     x0, y0, x1, y1 = g.total_bounds
     m = folium.Map(location=[(y0 + y1) / 2, (x0 + x1) / 2], zoom_start=14, tiles=None)
     folium.TileLayer(ALTLIKLAR["Açık gri"], attr="Esri | " + ATIF, name="Açık gri").add_to(m)
-    alanlar = [c for c in ("oncelik", "on_uygunluk", "rehber", "nufus", "zemin_sinifi", "taskin_pay", "lst_ort") if c in g]
+    alanlar = [c for c in ("oncelik", "uygunluk", "on_uygunluk", "uygunluk_eksik", "rehber", "nufus", "zemin_sinifi", "taskin_pay", "lst_ort") if c in g]
     folium.GeoJson(g[alanlar + ["geometry"]].to_json(),
                    style_function=lambda f: {"fillColor": ONCELIK_RENK.get(f["properties"]["oncelik"], "#ccc"),
                                              "color": "#ffffff", "weight": 0.5, "fillOpacity": 0.75},

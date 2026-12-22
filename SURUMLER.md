@@ -1,5 +1,11 @@
 # Sürümler
 
+## 0.28.0 — yerleşime uygunluk ön sınıflaması
+- `uygunluk()`, `uygunluk_harita()`: hücre bazında UA / ÖA / AJE / UOA ön sınıfı, gerekçe ve kesinleşmesi için gereken veri listesi.
+  Kodlar Etüt Esasları'ndan (30.01.2015); dayanak MPYY Madde 21(6)–(7). Resmî metin sayısal eşik vermediği için eşikler `UYG_ESIK`'te
+  aracın eleme ölçütü olarak durur. Sondaj ve DSİ verisi olmayan hücreye "uygun" denmez.
+- Onaylı etüt haritası (`<alan>_etut.geojson`) verilirse resmî sınıf esas alınır; araçla çeliştiği yer gerekçeye yazılır.
+
 ## 0.27.0 — tehlike düzeyi ve ısı
 - `sentez()`: HAND taşkın senaryosu tek başına en fazla düzey 2 verir. Düzey 3 için DSİ taşkın sınırı (`veri/<alan>/<alan>_dsi_taskin.geojson`),
   kendi başına 3 veren bir gösterge (sondajla sıvılaşma, eğim ≥ 30°, çökme) ya da aynı hücrede iki ayrı gösterge (≥ 2) gerekir. `belirleyen` sütunu eklendi.
