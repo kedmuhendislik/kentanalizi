@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.25.1"
+SURUM = "0.26.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -1532,192 +1532,31 @@ def _gorsel_html(yol, gen=900):
     return f"<img src='data:image/jpeg;base64,{_b64.b64encode(b.getvalue()).decode()}'>"
 
 
-def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=None,
+def rapor(alan, yer, dist, esik=15, su_m=250, yapi_m=100, hex_boyut=250, baslik=None, hazirlayan=None,
           SDS=None, Mw=7.5, vs30_olcum=False, kapsam="temel", uydu=True, senaryo_m=2.0, Ss=None, S1=None,
-          zemin_sinifi=None):
-    """Tüm analizleri tek, bağımsız HTML raporda toplar → cikti/<alan>/rapor/.
+          zemin_sinifi=None, pdf=True, goster=True):
+    """Teknik rapor (A4 PDF + HTML) → cikti/<alan>/rapor/ ; ham hesap çıktıları *_hesap_gunlugu.txt dosyasındadır.
 
-    Bölümler: alan özeti, veri uyarıları, topografya, bölgesel jeolojik bağlam,
-    geoteknik inceleme adayları, zemin sınıfı, sondaj, sıvılaşma (SDS verilirse), şişme, çökme,
-    hekzagon göstergeleri, posterler, atıflar ve sınırlar.
-    vs30_olcum=True: Vs30 tahmini yayımlanmış ölçümlerle kıyaslanır (mahalle adları çevrimiçi aranır).
-    kapsam="tam": ek olarak arazi, su ve taşkın senaryoları, yeraltı suyu, bitki örtüsü, yüzey sıcaklığı (uydu=True),
-                  kentsel morfometri, yerel iklim bölgeleri, donatı erişimi ve sentez/rehber kararları (uzun sürer).
+    kapsam="temel": çalışma alanı, arazi, zemin (varsa sondaj, sıvılaşma, şişme, çökme)
+    kapsam="tam"  : + deprem, su, bitki/sıcaklık/güneş, yapılaşma, donatı erişimi, birleşik değerlendirme ve öneriler
+    hazirlayan: kapakta görünen ad · Ss, S1, zemin_sinifi: AFAD TDTH değerleri (TBDY spektrumu ve SDS)
+    vs30_olcum=True: Vs30 kestirimi yayımlanmış ölçümlerle karşılaştırılır.
     """
-    lat, lon = konum(yer)
-    km2 = (2 * dist / 1000) ** 2
-    baslik = baslik or f"{alan.capitalize()} — kent analizi"
-    b = []
-
-    oz, t, h = _yakala(ozet, alan, yer, dist)
-    b.append(("1. Alan özeti", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(oz)))
-
-    tp, t, h = _yakala(topografya, alan, yer, dist, harita_goster=False)
-    b.append(("2. Topografya", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(tp)))
-
-    bg, t, h = _yakala(baglam, alan, yer, dist)
-    b.append(("3. Bölgesel jeolojik bağlam", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(bg)))
-
-    def _aday_sessiz():
-        import IPython.display as _d
-        eski = _d.display
-        _d.display = lambda *a, **k: None
+    import importlib
+    import sys
+    import rapor_sunum
+    importlib.reload(rapor_sunum)
+    yol = rapor_sunum.uret(sys.modules[__name__], alan, yer, dist, kapsam=kapsam, uydu=uydu, baslik=baslik, hazirlayan=hazirlayan,
+                           esik=esik, su_m=su_m, yapi_m=yapi_m, boyut=hex_boyut, SDS=SDS, Mw=Mw, Ss=Ss, S1=S1,
+                           zemin_sinifi=zemin_sinifi, vs30_olcum=vs30_olcum, senaryo_m=senaryo_m, pdf=pdf)
+    if goster:
         try:
-            return adaylar(alan, yer, dist, esik=esik, su_m=su_m, yapi_m=yapi_m)
-        finally:
-            _d.display = eski
-    try:
-        import IPython.display  # noqa
-        fonk = _aday_sessiz
-    except Exception:
-        fonk = lambda: adaylar(alan, yer, dist, esik=esik, su_m=su_m, yapi_m=yapi_m)
-    ad, t, h = _yakala(fonk)
-    b.append(("4. Geoteknik inceleme adayları",
-              f"<p>Ölçüt: eğim &gt; {esik}°, su yapısına ≤ {su_m} m, yapılaşmaya ≤ {yapi_m} m.</p>"
-              + _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(ad)))
-
-    zv, t, h = _yakala(vs30, alan, yer, dist)
-    b.append(("4b. Zemin sınıfı ön tahmini (Vs30, TBDY 2018)",
-              _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(zv[1] if zv else None)))
-
-    if vs30_olcum:
-        vk, t, h = _yakala(vs30_kiyas, alan, yer, dist)
-        cols = ["ad", "olculen_vs30", "olculen_sinif", "tahmin_vs30", "tahmin_sinif", "oran", "uyum", "kaynak", "guven"]
-        b.append(("4b-2. Vs30 tahmininin ölçümle kıyası", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
-                  + _tablo_html(vk[[c for c in cols if c in vk.columns]] if vk is not None else None)))
-
-    if os.path.exists(f"{VERI}/{alan}/{alan}_sondaj.csv"):
-        sk, t, h = _yakala(lambda: sondaj(alan, yer, dist, grafik=False))
-        icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "") + _tablo_html(sk)
-        try:
-            _yakala(lambda: _spt_grafik(alan, sk.attrs["deneyler"], sk, onizleme=False))
-            pr = f"{CIKTI}/{alan}/tablo/{alan}_spt_profil.png"
-            if os.path.exists(pr):
-                icerik += _gorsel_html(pr, 1200)
+            from IPython.display import HTML, display
+            with open(yol, encoding="utf-8") as f:
+                display(HTML(f'<iframe srcdoc="{_html_kac(f.read())}" style="width:100%;height:760px;border:1px solid #ccc"></iframe>'))
         except Exception:
             pass
-        b.append(("4c. Sondaj verisi (SPT, TBDY 2018)", icerik))
-        if Ss is not None and S1 is not None and zemin_sinifi:
-            sp, t, h = _yakala(lambda: tasarim_spektrumu(Ss, S1, zemin_sinifi, alan=alan, onizleme=False))
-            icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
-            if sp is not None:
-                icerik += _tablo_html(sp[0].to_frame("değer"))
-                g_ = f"{CIKTI}/{alan}/tablo/{alan}_spektrum_dd2_{str(zemin_sinifi).upper()}.png"
-                if os.path.exists(g_):
-                    icerik += _gorsel_html(g_, 900)
-                if SDS is None:
-                    SDS = float(sp[0]["SDS"])
-            b.append(("4c-1. TBDY 2018 tasarım spektrumu (DD-2)", icerik))
-        if SDS is not None:
-            sv, t, h = _yakala(lambda: sivilasma(alan, SDS=SDS, Mw=Mw, grafik=False))
-            icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
-            if sv is not None:
-                dn, ko = sv
-                icerik += "<h3>Kuyular</h3>" + _tablo_html(ko.drop(columns=["enlem", "boylam"], errors="ignore"))
-                cols = ["kuyu", "derinlik_m", "zemin", "N", "N1_60", "IDI", "N1_60f", "CRR75", "tau_R", "tau_deprem",
-                        "FS", "sonuc", "degerlendirme"]
-                icerik += "<h3>Deneyler</h3>" + _tablo_html(dn[[c for c in cols if c in dn.columns]])
-                try:
-                    _sivi_grafik(alan, dn, ko, onizleme=False)
-                    icerik += _gorsel_html(f"{CIKTI}/{alan}/tablo/{alan}_sivilasma_profil.png", 1200)
-                except Exception:
-                    pass
-            b.append((f"4c-2. Sıvılaşma (TBDY 2018 Ek 16B; SDS={SDS}, Mw={Mw})", icerik))
-
-    if os.path.exists(f"{VERI}/{alan}/{alan}_lab.csv"):
-        ss, t, h = _yakala(sisme, f"{VERI}/{alan}/{alan}_lab.csv")
-        cols = ["kuyu", "derinlik_m", "w", "LL", "PI", "ampirik_aralik", "sinif_dagilimi", "uzlasi",
-                "olculen_sisme_yuzde", "karar"]
-        b.append(("4d. Şişme potansiyeli", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
-                  + _tablo_html(ss[[c for c in cols if ss is not None and c in ss.columns]] if ss is not None else None)))
-
-    if os.path.exists(f"{VERI}/{alan}/{alan}_obruk.csv"):
-        ob, t, h = _yakala(obruk, alan, yer, dist)
-        b.append(("4e. Çökme (obruk) inceleme önceliği", _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
-                  + _tablo_html(ob)))
-
-    hx, t, h = _yakala(hekzagon, alan, yer, dist, boyut=hex_boyut)
-    icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
-    if hx is not None and len(hx) and "nufus" in hx and hx["nufus"].notna().any():
-        kalabalik = hx.sort_values("nufus", ascending=False)
-        esik_n = kalabalik["nufus"].quantile(0.75)
-        eksik = hx[(hx["nufus"] >= esik_n) & (hx["saglik"] == 0)]
-        eksik_y = hx[(hx["nufus"] >= esik_n) & (hx["yesil_ha"] == 0)]
-        icerik += (f"<p>En kalabalık %25'lik dilimdeki ({esik_n:,.0f}+ kişi) {int((hx['nufus'] >= esik_n).sum())} hücrenin "
-                   f"<b>{len(eksik)}</b> tanesinde haritalanmış sağlık birimi, <b>{len(eksik_y)}</b> tanesinde "
-                   f"haritalanmış yeşil alan yok (OSM doluluğuna bağlıdır).</p>")
-        cols = [c for c in ["hex_no", "nufus", "okul", "saglik", "yesil_ha", "yesil_m2_kisi", "yol_km",
-                            "ort_egim", "aday_ha"] if c in hx.columns]
-        icerik += "<h3>En kalabalık 10 hücre</h3>" + _tablo_html(kalabalik[cols], 10)
-    else:
-        icerik += _tablo_html(hx, 10)
-    b.append((f"5. Hekzagon göstergeleri (kenar {hex_boyut} m)", icerik))
-
-    if kapsam == "tam":
-        _rapor_tam(b, alan, yer, dist, hex_boyut, uydu, senaryo_m, SDS, Mw)
-
-    pk = f"{CIKTI}/{alan}/poster"
-    gorseller = sorted(f for f in os.listdir(pk) if f.endswith(".png")) if os.path.isdir(pk) else []
-    if gorseller:
-        figurler = []
-        for f in gorseller[:8]:
-            g = _gorsel_html(f"{pk}/{f}")
-            if g:
-                figurler.append(f"<figure>{g}<figcaption>{_html.escape(f)}</figcaption></figure>")
-        if figurler:
-            b.append(("6. Görseller", "<div class='galeri'>" + "".join(figurler) + "</div>"))
-
-    atiflar = [ATIF, DEM_ATIF, JEO_ATIF, NASA_ATIF, NUFUS_ATIF, VS30_ATIF, "Şişme yöntemleri: " + SISME_KAYNAK, "Sıvılaşma: " + SIVI_KAYNAK, "Çökme: " + OBRUK_KAYNAK, "Uydu altlığı (yalnız analizde): Esri"]
-    if kapsam == "tam":
-        atiflar += list(UYDU_ATIF.values()) + ["Donatı mesafeleri: " + MPYY_KAYNAK,
-                                               "LCZ: Stewart ve Oke (2012)", "Erişilebilirlik: Sevtsuk ve Mekonnen (2012)",
-                                               "Morfometri: Fleischmann ve diğ. (2020), momepy"]
-    siniri = [
-        "OSM verisi gönüllü katkıyla oluşur; eksik katmanlar uyarılarda belirtilmiştir.",
-        DEM_NOT,
-        "Jeolojik bağlam ve heyelan duyarlılığı bölge ölçeğidir (1/1M–1/5M, 1 km); ayrıntı için MTA 1/25.000 verisi gerekir.",
-        "Geoteknik inceleme adayları ön tespittir; neden ve stabilite sahada, gerekirse sondaj ve analizle belirlenir.",
-        VS30_NOT,
-        SONDAJ_NOT,
-        SIVI_NOT,
-        SISME_NOT,
-        OBRUK_NOT,
-        *( [SU_NOT, YAS_NOT, BITKI_NOT, ISI_NOT, MORF_NOT, LCZ_NOT, ERISIM_NOT, SENTEZ_NOT] if kapsam == "tam" else []),
-        "Nüfus modellenmiş bir dağılımdır (Meta/CIESIN HRSL veya WorldPop); resmî kayıt (TÜİK ADNKS) yerine geçmez.",
-    ]
-    b.append(("Atıflar ve sınırlar", "<h3>Veri kaynakları</h3><ul>" + "".join(f"<li>{_html.escape(a)}</li>" for a in atiflar)
-              + "</ul><h3>Sınırlar</h3><ul>" + "".join(f"<li>{_html.escape(s)}</li>" for s in siniri) + "</ul>"))
-
-    css = """
-    body{font-family:'Inter','Segoe UI',Helvetica,Arial,sans-serif;color:#1a1a1a;max-width:980px;margin:48px auto;padding:0 28px;line-height:1.55}
-    header{border-bottom:3px solid #1a1a1a;padding-bottom:18px;margin-bottom:28px}
-    h1{font-size:34px;margin:0 0 6px;letter-spacing:-.5px} .meta{color:#666;font-size:14px}
-    h2{font-size:21px;margin:42px 0 12px;padding-top:12px;border-top:1px solid #ddd} h3{font-size:15px;margin:22px 0 8px}
-    table.t{border-collapse:collapse;width:100%;font-size:13px;margin:10px 0} .t th{text-align:left;border-bottom:2px solid #1a1a1a;padding:6px 8px}
-    .t td{border-bottom:1px solid #e5e5e5;padding:5px 8px} .t tr:hover td{background:#faf7f2}
-    .not{background:#f6f4ef;border-left:3px solid #d7263d;padding:10px 14px;font-size:13px;margin:10px 0;white-space:normal}
-    .hata{color:#b00} .bos{color:#888} .galeri{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:18px}
-    figure{margin:0} figure img{width:100%;border:1px solid #ddd} figcaption{font-size:11px;color:#777;margin-top:4px}
-    footer{margin-top:56px;font-size:12px;color:#888;border-top:1px solid #ddd;padding-top:12px}
-    """
-    govde = "".join(f"<section><h2>{_html.escape(ad)}</h2>{ic}</section>" for ad, ic in b)
-    tarih = _dt.date.today().strftime("%d.%m.%Y")
-    html_metin = (f"<!DOCTYPE html><html lang='tr'><head><meta charset='utf-8'><title>{_html.escape(baslik)}</title>"
-                  f"<style>{css}</style></head><body><header><h1>{_html.escape(baslik)}</h1>"
-                  f"<div class='meta'>Merkez {lat:.5f}, {lon:.5f} · çalışma alanı {km2:.1f} km² (kenar {2*dist/1000:.1f} km) · "
-                  f"{tarih} · kentanalizi {SURUM}</div></header>{govde}"
-                  f"<footer>kentanalizi — github.com/kedmuhendislik/kentanalizi</footer></body></html>")
-    yol = f"{_ck(alan, 'rapor')}/{alan}_{dist}_rapor.html"
-    with open(yol, "w", encoding="utf-8") as fh:
-        fh.write(html_metin)
-    print("Rapor:", yol)
-    try:
-        from IPython.display import HTML, display
-        display(HTML(html_metin))
-    except Exception:
-        pass
     return yol
-
 
 
 # ================================================================ 3D KÜTLE POSTERİ
@@ -3256,6 +3095,9 @@ YER_SEKLI = {1: ("vadi", "#2c5f8a"), 2: ("alt yamaç", "#7fa6c4"), 3: ("düzlük
              4: ("orta yamaç", "#c9b48a"), 5: ("üst yamaç", "#a8794a"), 6: ("sırt", "#6b3f22")}
 
 
+TPI_TABAN_M = 2.0      # sınıf eşiği olarak kullanılan en küçük TPI sapması (30 m DSM düşey belirsizliği düzeyi)
+
+
 def arazi(alan, yer, dist, tpi_m=300, onizleme=True):
     """Yer şekli (Weiss 2001, TPI eğim konumu 6 sınıf), bakı dağılımı → (Katman, sınıf tablosu, bakı tablosu).
 
@@ -3268,10 +3110,13 @@ def arazi(alan, yer, dist, tpi_m=300, onizleme=True):
     _, _, crs = dem(alan, yer, dist)
     from rasterio.transform import from_origin
     tr = from_origin(x0, y0, res, res)
+    from scipy.ndimage import grey_opening, gaussian_filter
     zd = np.where(np.isfinite(z), z, np.nanmean(z))
+    # yüzey modelindeki bina ve ağaç tümsekleri sırt sanılmasın: 150 m gri açılım + yumuşatma (Zhang ve diğ. 2003)
+    zd = gaussian_filter(grey_opening(zd, size=(5, 5)), 1.0)
     n = max(3, int(2 * tpi_m / res) | 1)
     tpi = zd - uniform_filter(zd, size=n, mode="nearest")
-    sd = float(np.nanstd(tpi)) or 1.0
+    sd = max(float(np.nanstd(tpi)), TPI_TABAN_M)      # neredeyse düz arazide gürültü sınıfa dönüşmesin
     e = egim(zd, res)
     s = np.full(zd.shape, 3, "uint8")
     s[(tpi > -0.5 * sd) & (tpi < 0.5 * sd) & (e > 5)] = 4
@@ -3581,7 +3426,7 @@ def _jrc(alan, yer, dist, res=30):
 # NDVI = (NIR − Kırmızı)/(NIR + Kırmızı), Sentinel-2 L2A B08/B04, 10 m. İşlem temeli 04.00'dan (25.01.2022)
 # itibaren yansıma = (DN + BOA_ADD_OFFSET)/10000, ofset −1000 (ESA); bulut/gölge maskesi SCL.
 _SCL_GECERLI = (4, 5, 6, 7, 11)     # bitki, bitkisiz, su, sınıflanmamış, kar; bulut/gölge/doygun hariç
-BITKI_NOT = ("NDVI mevsime bağlıdır: varsayılan Nisan–Haziran medyanı (yarı kurak iklimde bitki örtüsü tepe dönemi). "
+BITKI_NOT = ("NDVI mevsime bağlıdır: Mart–Haziran aylık medyanlarının en büyüğü (tepe yeşillik) kullanılır. "
              "Sulanan tarım alanları yaz aylarında da yüksek görünür. WorldCover sınıfları 2021 durumudur.")
 
 
@@ -3593,11 +3438,14 @@ def _s2_ofset(o):
         return 1000.0 if str(o.datetime.date()) >= "2022-01-25" else 0.0
 
 
-def bitki(alan, yer, dist, yil=None, aylar=(4, 6), bulut=20, sahne=8, res=10, yeniden=False, onizleme=True):
-    """Bitki örtüsü → (NDVI Katman, sınıf tablosu). Sentinel-2 medyan NDVI + ESA WorldCover 2021 sınıfları."""
+def bitki(alan, yer, dist, yil=None, aylar=(3, 6), bulut=30, sahne=3, res=10, yeniden=False, onizleme=True):
+    """Bitki örtüsü → (NDVI Katman, sınıf tablosu). Sentinel-2 tepe NDVI + ESA WorldCover 2021 sınıfları.
+
+    Her aydan en az bulutlu `sahne` görüntü alınır, ay içinde medyan, aylar arasında en büyük değer kullanılır.
+    Böylece erken hasat edilen tahıl ile geç yeşeren sulu tarım aynı haritada görünür."""
     import datetime as _dt
     yil = yil or (_dt.date.today().year - 1)
-    yol = _vy(alan, dist, f"ndvi_{yil}_{aylar[0]:02d}{aylar[1]:02d}_{res}", "tif")
+    yol = _vy(alan, dist, f"ndvitepe_{yil}_{aylar[0]:02d}{aylar[1]:02d}_{res}", "tif")
     if os.path.exists(yol) and not yeniden:
         a, tr, crs, et = _raster_oku(yol)
         nsahne = et.get("sahne", "?")
@@ -3605,11 +3453,16 @@ def bitki(alan, yer, dist, yil=None, aylar=(4, 6), bulut=20, sahne=8, res=10, ye
         tr, shape, crs, _ = _izgara(yer, dist, res)
         ogeler = _stac_ara("sentinel-2-l2a", _bbox4326(yer, dist), _ay_araligi(yil, aylar),
                            {"eo:cloud_cover": {"lt": bulut}})
-        ogeler = sorted(ogeler, key=lambda o: o.properties.get("eo:cloud_cover", 100))[:sahne]
+        aylik = {}
+        for o in sorted(ogeler, key=lambda o: o.properties.get("eo:cloud_cover", 100)):
+            if len(aylik.setdefault(o.datetime.month, [])) < sahne:
+                aylik[o.datetime.month].append(o)
+        ogeler = [o for ay in sorted(aylik) for o in aylik[ay]]
         if not ogeler:
             raise RuntimeError(f"{yil} {aylar} için bulutu <%{bulut} Sentinel-2 sahnesi yok; bulut= ya da aylar= değiştirin.")
         print(f"İndiriliyor: Sentinel-2 L2A, {len(ogeler)} sahne ({yil}, ay {aylar[0]}–{aylar[1]})")
         yigin = []
+        yigin_ay = []
         for o in ogeler:
             try:
                 k = _stac_oku(o.assets["B04"].href, tr, shape, crs, "bilinear", kayip=0)
@@ -3622,13 +3475,20 @@ def bitki(alan, yer, dist, yil=None, aylar=(4, 6), bulut=20, sahne=8, res=10, ye
             r_, n_ = (k - of) / 1e4, (n - of) / 1e4
             ok = np.isin(scl, _SCL_GECERLI) & (r_ + n_ > 0)
             with np.errstate(invalid="ignore", divide="ignore"):
-                yigin.append(np.where(ok, (n_ - r_) / (n_ + r_), np.nan))
+                yigin.append(np.where(ok, np.clip((n_ - r_) / (n_ + r_), -1, 1), np.nan).astype("float32"))
+            yigin_ay.append(o.datetime.month)
+        if not yigin:
+            raise RuntimeError("Sentinel-2 sahnelerinin hiçbiri okunamadı.")
         import warnings
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            a = np.nanmedian(np.stack(yigin), axis=0).astype("float32")
+            aylik_m = {ay: np.nanmedian(np.stack([y for y, m in zip(yigin, yigin_ay) if m == ay]), axis=0)
+                       for ay in sorted(set(yigin_ay))}
+            a = np.nanmax(np.stack(list(aylik_m.values())), axis=0).astype("float32")
         nsahne = len(yigin)
-        _raster_yaz(yol, a, tr, crs, kaynak=UYDU_ATIF["s2"], sahne=nsahne, yil=yil, aylar=aylar)
+        ozet_ay = "; ".join(f"{ay}. ay {yigin_ay.count(ay)} sahne medyan {float(np.nanmedian(v)):.2f}" for ay, v in aylik_m.items())
+        _raster_yaz(yol, a, tr, crs, kaynak=UYDU_ATIF["s2"], sahne=nsahne, yil=yil, aylar=aylar, aylik=ozet_ay)
+        print("Aylık NDVI:", ozet_ay)
     k = Katman("ndvi", a, tr, crs, "NDVI", UYDU_ATIF["s2"])
     wc = _worldcover(alan, yer, dist, res)
     satir = []
@@ -3645,7 +3505,7 @@ def bitki(alan, yer, dist, yil=None, aylar=(4, 6), bulut=20, sahne=8, res=10, ye
     print(t.to_string(index=False))
     print("⚠", BITKI_NOT)
     print("Kaynak:", UYDU_ATIF["s2"], "|", UYDU_ATIF["worldcover"])
-    _hizli_harita(k, "RdYlGn", f"{alan}_{dist}_ndvi_{yil}", -0.1, 0.8, alan=alan, onizleme=onizleme)
+    _hizli_harita(k, "RdYlGn", f"{alan}_{dist}_ndvi", -0.1, 0.8, alan=alan, onizleme=onizleme)
     return k, t
 
 
@@ -4486,8 +4346,9 @@ REHBER = {
            "zemin kat kotu senaryo seviyesinin üzerinde, bodrum kullanımı sınırlı.", "HAND senaryosu (Nobre ve diğ. 2016)"),
     "R4": ("Yeşil koridor / serinletme", "Isı kümelenmesi (Gi* sıcak nokta), düşük bitki örtüsü ve kişi başı yeşil "
            "alan < 10 m²: ağaçlandırma, geçirimli yüzey, yeşil koridor bağlantısı.", "Getis-Ord Gi*; MPYY yeşil alan standardı"),
-    "R5": ("Donatı açığı", "Nüfusun yarıdan fazlası ilkokul, aile sağlığı merkezi ya da oyun alanına MPYY yürüme "
-           "mesafesinin dışında: yeni donatı alanı ya da yaya bağlantısı.", "MPYY Madde 12"),
+    "R5": ("Donatı açığı", "Brüt yoğunluk > 100 kişi/ha ve nüfusun yarıdan fazlası ilkokul, aile sağlığı merkezi ve "
+           "oyun alanından en az ikisine yürüme mesafesinin dışında: yeni donatı alanı ya da yaya bağlantısı.",
+           "MPYY Madde 12(2)–(4)"),
     "R6": ("Sokak kanyonu ısıl stresi", "Ortalama H/W ≥ 1 ve ısı kümelenmesi: gölgeleme, açık renkli yüzey, "
            "havalandırma koridoru.", "Oke (1988) kanyon geometrisi; Gi*"),
     "R7": ("Yamaç yapılaşması", "Eğim ≥ 15° alanda yapı var: şev duraylılığı, yüzey drenajı ve kazı-dolgu denetimi.",
@@ -4580,7 +4441,7 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
         hx["fay_km"] = (hx.geometry.representative_point().distance(birlesik) / 1000).round(2)
     # 3B: güneşlenme (21 Mart) ve pürüzlülük
     if gunes:
-        gr = dene("güneşlenme", lambda: golge(alan, yer, dist, res=max(4, int(round(dist / 250))), onizleme=False))
+        gr = dene("güneşlenme", lambda: golge(alan, yer, dist, res=max(4, int(round(dist / 600))), onizleme=False))
         if gr is not None:
             k_ = gr[0]
             pay = np.where(k_.acik, (k_.dizi >= 2.0).astype("float32"), np.nan)
@@ -4680,6 +4541,8 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
     # rehber kararları
     kararlar = []
     medyan_ndvi = sut("ndvi_ort").median()
+    yogunluk = sut("nufus", 0).fillna(0) / (hx.area / 1e4)
+    hx["yogunluk_kisi_ha"] = yogunluk.round(0)
     for r in hx.itertuples():
         k = []
         i = r.Index
@@ -4694,7 +4557,7 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
                 not np.isfinite(sut("yesil_m2_kisi").at[i]) or sut("yesil_m2_kisi").at[i] < YESIL_STANDART):
             k.append("R4")
         kap = [sut(c).at[i] for c in ("kapsam_ilkokul_%", "kapsam_aile_sagligi_%", "kapsam_oyun_alani_%") if c in hx]
-        if sut("nufus", 0).fillna(0).at[i] > 50 and any(np.isfinite(v) and v < 50 for v in kap):
+        if yogunluk.at[i] > 100 and sum(np.isfinite(v) and v < 50 for v in kap) >= 2:
             k.append("R5")
         if sut("baglanti_hw_ort").at[i] >= 1 and kume == "sıcak nokta":
             k.append("R6")
@@ -4724,10 +4587,11 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
             bb["zemin"] = [_tbdy(v) if np.isfinite(v) else None for v in _ornekle(Katman("v", vr[0], vr[1], vr[2]), xs, ys_, "nearest")]
             ct = pd.crosstab(bb["kat_sinifi"], bb["zemin"], normalize="index").mul(100).round(1)
             ct.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_kat_x_zemin.csv", encoding="utf-8-sig")
-            yuk = bb[bb["kat"] >= 6]
+            bilinen = bb[binalar["yukseklik_kaynak"].to_numpy() != "tahmin"] if "yukseklik_kaynak" in binalar else bb
+            yuk = bilinen[bilinen["kat"] >= 6]
             if len(yuk):
-                bulgular.append(f"6 kat ve üstü {len(yuk)} binanın %{100 * yuk['zemin'].isin(['ZD', 'ZE']).mean():.0f}'i "
-                                f"ZD/ZE ön sınıfında (topoğrafik Vs30).")
+                bulgular.append(f"Kat bilgisi OSM'de kayıtlı {len(bilinen)} binadan 6 kat ve üstü olan {len(yuk)} binanın "
+                                f"%{100 * yuk['zemin'].isin(['ZD', 'ZE']).mean():.0f}'i ZD/ZE ön sınıfında (topoğrafik Vs30).")
         if hk is not None:
             bh = _ornekle(hk, xs, ys_, "nearest")
             n_t = int((bh <= senaryo_m).sum())
@@ -5075,7 +4939,7 @@ def levha(alan, yer, dist, aci=90, senaryo_m=2.0, uydu=True, zemin="#f4f1ea", re
         try:
             with _ctx.redirect_stdout(_io.StringIO()):
                 bitki(alan, yer, dist, onizleme=False)
-            paneller.append(("bitki", p_raster("bitki", "ndvi_", LinearSegmentedColormap.from_list(
+            paneller.append(("bitki", p_raster("bitki", "ndvitepe_", LinearSegmentedColormap.from_list(
                 "bitki", ["#efe7d4", "#d9d4a7", "#a8bf7f", "#6d9a58", "#2f6b3a", "#173d25"]))))
             atiflar.append(UYDU_ATIF["s2"])
         except Exception as ex:
@@ -5158,7 +5022,7 @@ def _raster_tema_ciz(ax, alan, yer, dist, tema, renk, olcek):
                        interpolation="bilinear", zorder=0)
         im.set_gid("hand")
         return DEM_ATIF + " — HAND"
-    kalip = {"isi": "lst_", "bitki": "ndvi_"}[tema]
+    kalip = {"isi": "lst_", "bitki": "ndvitepe_"}[tema]
     adaylar = sorted(f for f in os.listdir(f"{VERI}/{alan}") if f.startswith(f"{alan}_{dist}_{kalip}"))
     if not adaylar:
         with _ctx.redirect_stdout(_io.StringIO()):
@@ -5178,90 +5042,6 @@ def _raster_tema_ciz(ax, alan, yer, dist, tema, renk, olcek):
 
 
 # ---------------------------------------------------------------- rapor: tam kapsam bölümleri
-def _rapor_tam(b, alan, yer, dist, boyut, uydu, senaryo_m, SDS, Mw):
-    def bolum(ad, fonk, *a, gorsel=None, tablo=None, **k):
-        sonuc, t, h = _yakala(fonk, *a, **k)
-        icerik = _metin_html(t) + (f"<p class='hata'>{h}</p>" if h else "")
-        if sonuc is not None and tablo:
-            icerik += _tablo_html(tablo(sonuc))
-        if gorsel and os.path.exists(gorsel):
-            icerik += _gorsel_html(gorsel, 700)
-        b.append((ad, icerik))
-        return sonuc
-
-    r_ = f"{CIKTI}/{alan}/raster"
-    bolum("7. Arazi: yer şekli ve bakı", arazi, alan, yer, dist, onizleme=False,
-          gorsel=f"{r_}/{alan}_{dist}_yer_sekli.png", tablo=lambda x: x[1])
-    bolum("7b. Eş yükselti eğrileri (CAD/QGIS)", egriler, alan, yer, dist)
-    bolum(f"8. Yüzey suyu, drenaj ve taşkın senaryoları (HAND ≤ h)", su, alan, yer, dist, uydu=uydu,
-          onizleme=False, gorsel=f"{r_}/{alan}_{dist}_hand.png", tablo=lambda x: x[1])
-    sd = f"{VERI}/{alan}/{alan}_sondaj.csv"
-    if os.path.exists(sd):
-        t_ = _tablo_oku(sd, ["yass_m"])
-        n_ = t_.dropna(subset=["yass_m"])["kuyu"].nunique() if "kuyu" in t_ and "yass_m" in t_ else 0
-        if n_ >= 3:
-            bolum("8b. Yeraltı suyu derinliği (kriging)", yeraltisuyu, alan, yer, dist, onizleme=False,
-                  gorsel=f"{r_}/{alan}_{dist}_yass.png", tablo=lambda x: x[2])
-        else:
-            b.append(("8b. Yeraltı suyu derinliği", f"<p>Haritalama için en az 3 kuyuda YASS gerekir (şu an {n_}). "
-                      "Sondaj tablosuna kuyu ekledikçe bölüm otomatik oluşur.</p>"))
-    if uydu:
-        bolum("9. Bitki örtüsü (Sentinel-2 NDVI, WorldCover)", bitki, alan, yer, dist, onizleme=False,
-              tablo=lambda x: x[1])
-        bolum("9b. Yaz yüzey sıcaklığı (Landsat 8/9)", sicaklik, alan, yer, dist, onizleme=False,
-              tablo=lambda x: x[1])
-    bolum("10. Kentsel morfometri", morfoloji, alan, yer, dist, boyut, tablo=lambda x: x[2].attrs.get("ozet"))
-    if uydu:
-        bolum("10b. Yerel iklim bölgeleri (LCZ)", lcz, alan, yer, dist, boyut, onizleme=False,
-              gorsel=f"{r_}/{alan}_{dist}_lcz.png", tablo=lambda x: x[1])
-    bolum("11. Donatı erişimi (MPYY Madde 12; UNA)", erisim, alan, yer, dist, boyut=boyut, onizleme=False,
-          tablo=lambda x: x[0])
-    bolum("11b. Aktif faylar (GEM; Wells ve Coppersmith 1994)", faylar, alan, yer, dist, onizleme=False,
-          tablo=lambda x: x.drop(columns="geometry").head(10))
-    bolum("11c. Güneşlenme, 21 Mart (BRE 209)", golge, alan, yer, dist, res=max(4, int(round(dist / 250))),
-          onizleme=False, gorsel=f"{r_}/{alan}_{dist}_gunes_0321.png", tablo=lambda x: x[1])
-    bolum("11d. Kentsel pürüzlülük ve havalandırma (Macdonald 1998)", puruzluluk, alan, yer, dist, boyut,
-          onizleme=False, gorsel=f"{r_}/{alan}_{dist}_z0.png")
-    if dist <= 1500:
-        bolum("11e. 3B kent modeli (LoD1: HTML, CityJSON, OBJ, DXF)", kent3d, alan, yer, dist, onizleme=False)
-    else:
-        b.append(("11e. 3B kent modeli (LoD1)", f"<p>3B model mahalle ölçeğinde üretilir (yarıçap ≤ 1500 m; bu rapor "
-                  f"{dist} m): <code>ka.kent3d('{alan}', yer, 1000)</code>. Büyük alanda dosyalar telefonda ağırlaşır.</p>"))
-    bolum("11f. Görünürlük (merkezden, göz 1,7 m)", gorunurluk, alan, yer, dist, res=max(4, int(round(dist / 200))),
-          onizleme=False, gorsel=f"{r_}/{alan}_{dist}_gorunurluk.png")
-    gorseller = [("Güneş yörüngesi", lambda: gunes_yolu(yer, alan=alan, onizleme=False)),
-                 ("Sokak yönelimi", lambda: yonelim_gulu(alan, yer, dist, onizleme=False)),
-                 ("Yürüme mesafesi (ağ)", lambda: ag_mesafe(alan, yer, dist, onizleme=False))]
-    if dist <= 1500:
-        gorseller.append(("Gölge etüdü (21 Mart / Haziran / Aralık × 09–12–15)",
-                          lambda: golge_matrisi(alan, yer, dist, onizleme=False)))
-    icerik = "<p>Yazısız görsel ürünler (SVG/PDF/PNG, poster/ klasörü); metin ve başlık CorelDRAW'da eklenir.</p>"
-    for ad_, f_ in gorseller:
-        yol_, t_, h_ = _yakala(f_)
-        icerik += f"<h3>{_html.escape(ad_)}</h3>" + _metin_html(t_) + (f"<p class='hata'>{h_}</p>" if h_ else "")
-        if yol_ and os.path.exists(str(yol_) + ".png"):
-            icerik += _gorsel_html(str(yol_) + ".png", 560)
-    b.append(("11g. Görsel ürünler", icerik))
-    sz = bolum("12. Sentez: tehlike × maruziyet ve kentsel rehber", sentez, alan, yer, dist, boyut, senaryo_m, uydu,
-               SDS=SDS, Mw=Mw, onizleme=False, gorsel=f"{r_}/{alan}_{dist}_oncelik.png", tablo=lambda x: x[1].reset_index())
-    if sz is not None and len(sz[2]):
-        b.append(("12b. Rehber kararları (altıgen bazında)", _tablo_html(sz[2][["hex_no", "kod", "karar", "oncelik", "nufus", "dayanak"]], 60)))
-    if sz is not None:
-        hx_ = sz[0]
-        ciftler = [(x_, y_) for x_, y_ in (("lst_ort", "yogunluk_bsf_%"), ("lst_ort", "ndvi_ort"),
-                                          ("gunes_2saat_pay", "yogunluk_emsal")) if x_ in hx_ and y_ in hx_]
-        icerik = ""
-        for x_, y_ in ciftler[:2]:
-            r__, t_, h_ = _yakala(lambda: iki_degiskenli(hx_, x_, y_, alan=alan, ad=f"{alan}_{dist}_iki_{x_}_{y_}",
-                                                         onizleme=False))
-            icerik += f"<h3>{_html.escape(x_)} × {_html.escape(y_)}</h3>" + _metin_html(t_) + (
-                f"<p class='hata'>{h_}</p>" if h_ else "")
-            if r__ is not None and os.path.exists(r__[1] + ".png"):
-                icerik += _gorsel_html(r__[1] + ".png", 560)
-        if icerik:
-            b.append(("12c. İki değişkenli haritalar (tertil × tertil)", icerik))
-
-
 # ================================================================ 0.24.0
 # ---------------------------------------------------------------- TBDY 2018 tasarım spektrumu
 # TBDY 2018 2.3.2 (Denk. 2.1 SDS = SS·FS, SD1 = S1·F1), 2.3.3 (Tablo 2.1–2.2; ara değerlerde doğrusal enterpolasyon),
@@ -5636,7 +5416,7 @@ def golge(alan, yer, dist, tarih=None, res=4, adim_dk=10, kat_m=3.0, arazi=True,
 # Grimmond ve Oke (1999) JAM 38:1262–1292 (λp, λf); Macdonald, Griffiths ve Hall (1998) Atmos. Environ. 32(11):
 # 1857–1864: zd/H = 1 + α^(−λp)(λp − 1), z0/H = (1 − zd/H)·exp[−(0,5·β·CD/κ²·(1 − zd/H)·λf)^(−0,5)],
 # α = 4,43 (şaşırtmalı dizilim), β = 1,0, CD = 1,2, κ = 0,4. Sınıflar: Davenport ve diğ. (2000) pürüzlülük sınıfları.
-DAVENPORT = [(0.0002, "1 deniz"), (0.005, "2 pürüzsüz"), (0.03, "3 açık"), (0.10, "4 kısmen açık"),
+DAVENPORT = [(0.0002, "1 engelsiz düz yüzey"), (0.005, "2 pürüzsüz"), (0.03, "3 açık"), (0.10, "4 kısmen açık"),
              (0.25, "5 pürüzlü"), (0.5, "6 çok pürüzlü"), (1.0, "7 sıkışık (skimming)"), (2.0, "8 kaotik")]
 PURUZ_NOT = ("Bina yükseklikleri OSM yükseklik/kat bilgisinden (yoksa taban alanından tahmin); ağaçlar yok. Macdonald "
              "(1998) düzenli dizilim deneylerinden türetilmiştir, karmaşık kent dokusunda büyüklük mertebesi verir. "

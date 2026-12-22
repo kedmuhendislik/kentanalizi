@@ -24,7 +24,7 @@ Koordinat ya da yer adı verilir; araç OpenStreetMap'ten kent katmanlarını in
 # Başlat
 from google.colab import drive
 drive.mount('/content/drive')
-!pip install osmnx rasterio momepy esda pykrige ezdxf pystac-client planetary-computer -q
+!pip install osmnx rasterio momepy esda pykrige ezdxf pystac-client planetary-computer weasyprint -q
 !rm -rf /content/kod && git clone -q --depth 1 https://github.com/kedmuhendislik/kentanalizi /content/kod
 import sys, importlib
 sys.path.insert(0, '/content/kod')

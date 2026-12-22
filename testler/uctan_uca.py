@@ -209,9 +209,15 @@ ADIMLAR += [
 ]
 ADIMLAR.append(("kutle", lambda: ka.kutle(A, Y, R, format="kare", vurgu=["x"], onizleme=False)))
 ADIMLAR.append(("rapor", lambda: ka.rapor(A, Y, R, esik=8, su_m=400, SDS=0.485, vs30_olcum=True)))
-ADIMLAR.append(("rapor_bolumler", lambda: (lambda h: h if all(b in h for b in ("4c-2. Sıvılaşma", "4b-2. Vs30", "LPI"))
-                                           else (_ for _ in ()).throw(AssertionError("rapor bölümü eksik")))(
-    open(f"{ka.CIKTI}/{A}/rapor/{A}_{R}_rapor.html", encoding="utf-8").read())))
+ADIMLAR.append(("rapor_bolumler", lambda: _rapor_temel()))
+
+
+def _rapor_temel():
+    kok = f"{ka.CIKTI}/{A}/rapor/{A}_{R}_rapor"
+    h = open(kok + ".html", encoding="utf-8").read()
+    for b in ("Sıvılaşma değerlendirmesi", "Yayımlanmış MASW", "LPI", "Raporun sınırları"):
+        assert b in h, b
+    assert open(kok + ".pdf", "rb").read(5) == b"%PDF-"
 
 
 # ---- uydu verisi taklidi (Planetary Computer STAC yerine)
@@ -367,12 +373,18 @@ ADIMLAR.append(("rapor_tam", lambda: _rapor_tam()))
 
 
 def _rapor_tam():
-    h = open(ka.rapor(A, Y, R, esik=8, su_m=400, kapsam="tam"), encoding="utf-8").read()
-    for b in ("12. Sentez", "11. Donatı", "8. Yüzey suyu", "10b. Yerel iklim", "9b. Yaz yüzey", "7b. Eş yükselti",
-              "11b. Aktif faylar", "11c. Güneşlenme", "11d. Kentsel pürüzlülük", "11e. 3B kent modeli", "11f. Görünürlük",
-              "11g. Görsel ürünler", "12c. İki değişkenli"):
+    yol = ka.rapor(A, Y, R, esik=8, su_m=400, kapsam="tam", hazirlayan="Deneme")
+    h = open(yol, encoding="utf-8").read()
+    for b in ("Özet", "Çalışma alanı", "Arazi", "Jeoloji ve zemin", "Deprem", "Su<", "Bitki örtüsü, sıcaklık ve güneş", "Yapılaşma",
+              "Donatılara yürüme mesafesi", "Birleşik değerlendirme ve öneriler", "Raporun sınırları", "Bitki örtüsü yoğunluğu (NDVI)",
+              "Yaz yüzey sıcaklığı", "Yerel iklim bölgeleri", "İnceleme önceliği", "Önce incelenmesi önerilen", "Deneme"):
         assert b in h, b
-    assert "class='hata'" not in h.split("7. Arazi")[1], "tam rapor bölümlerinde hata var"
+    assert "üretilemeyen kısımlar" not in h, "tam raporda eksik bölüm var"
+    govde = h.split("</style>")[1]
+    for b in ("⚠", ">nan<", ">None<", "/content/", "İndiriliyor", "_ort", "alan_ha"):
+        assert b not in govde, f"ham çıktı rapora sızmış: {b}"
+    assert open(yol[:-5] + ".pdf", "rb").read(5) == b"%PDF-"
+    assert os.path.getsize(yol[:-5] + "_hesap_gunlugu.txt") > 1000
 
 
 def _koord():

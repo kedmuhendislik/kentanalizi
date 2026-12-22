@@ -1,5 +1,13 @@
 # Sürümler
 
+## 0.26.0 — yeni teknik rapor
+- `rapor()` baştan yazıldı (`rapor_sunum.py`): kapak, özet, numaralı şekil/çizelge, lejantlı ve ölçekli haritalar, A4 PDF (weasyprint) ve HTML.
+  Ham hesap çıktısı rapordan çıkarıldı, `*_hesap_gunlugu.txt` dosyasına yazılır. Fontlar `fontlar/` (Literata, Schibsted Grotesk; OFL).
+- NDVI: sahneler Mart–Haziran aylarına dengeli dağıtılır; aylık medyanların en büyüğü (eski yöntem bulutsuz ayların ağırlığını artırıyordu).
+- Yer şekli: TPI öncesi 150 m gri açılım; bina tümsekleri sırt sayılmaz.
+- R5 donatı açığı: brüt yoğunluk > 100 kişi/ha (MPYY 12(4)) ve üç donatıdan en az ikisinde kapsam < %50 (ikinci koşul aracın eleme ölçütüdür).
+- 6 kat ve üstü bina bulgusu yalnız kat bilgisi kayıtlı binalarla hesaplanır. Rapor ve sentezde güneşlenme çözünürlüğü dist/600 m.
+
 ## 0.25.1
 - `golge_matrisi()`: gölge etüdü paftası (3 tarih × 3 saat, aynı ölçek) ve gölge boyu tablosu.
 - `sirt_cizgileri(renk_skala=...)`: yükseltiye göre renk geçişli sırt çizgileri.
