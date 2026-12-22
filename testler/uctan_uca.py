@@ -567,6 +567,29 @@ def _gorsel_ag():
     shutil.copy("/tmp/_yol_yedek.geojson", ka._vy(A, R, "yol"))
     km2 = float(re.search(r"≤500 m: ([0-9.]+)", f2.getvalue()).group(1))
     assert km2 > 5 and "kopuk" in f2.getvalue(), f2.getvalue()
+    # Drive'daki OSMnx graphml yolu: yönlü ızgara grafı (kaydedilip yüklenir) → yönsüz yürüme ağı
+    import networkx as nx, osmnx as ox
+    from pyproj import Transformer as _T
+    t3 = _T.from_crs(utm, 4326, always_xy=True)
+    Gd = nx.MultiDiGraph(crs="epsg:4326")
+    for i in range(-15, 16):
+        for j in range(-15, 16):
+            lo, la = t3.transform(cx + i * 100, cy + j * 100)
+            Gd.add_node((i + 15) * 100 + (j + 15), x=lo, y=la)
+    for i in range(-15, 16):
+        for j in range(-15, 16):
+            n = (i + 15) * 100 + (j + 15)
+            for di, dj in ((1, 0), (0, 1)):
+                if i + di <= 15 and j + dj <= 15:
+                    Gd.add_edge(n, (i + di + 15) * 100 + (j + dj + 15), length=100.0)   # tek yön
+    gml = ka._vy(A, R, "yol", "graphml")
+    ox.save_graphml(Gd, gml)
+    f3 = _io2.StringIO()
+    with _cl.redirect_stdout(f3):
+        ka.ag_mesafe(A, Y, R, onizleme=False)
+    os.remove(gml)
+    km3 = float(re.search(r"≤500 m: ([0-9.]+)", f3.getvalue()).group(1))
+    assert abs(km3 - 10.0) < 0.6, f3.getvalue()
 
 
 def _gorsel_matris():

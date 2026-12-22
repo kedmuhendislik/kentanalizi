@@ -3922,7 +3922,8 @@ def _ag(alan, yer, dist, crs):
     """Yönsüz yürüme ağı (metrik) → (Graph, düğüm listesi, xy dizisi). OSMnx grafı yoksa yol çizgilerinden kurulur."""
     gml = _vy(alan, dist, "yol", "graphml")
     if os.path.exists(gml):
-        G = ox.project_graph(ox.convert.to_undirected(ox.load_graphml(gml)), to_crs=crs)
+        G = ox.project_graph(ox.load_graphml(gml), to_crs=crs)
+        G = ox.convert.to_undirected(G) if G.is_directed() else G      # yaya: tek yön kısıtı yok
         ids = list(G.nodes)
         xy = np.array([(G.nodes[n]["x"], G.nodes[n]["y"]) for n in ids])
         return G, ids, xy
