@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.28.0"
+SURUM = "0.29.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -154,6 +154,7 @@ ALTLIKLAR = {
     "Açık gri": "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
     "Uydu": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
 }
+ALTLIK_ZOOM = {"Açık gri": 16, "Uydu": 18}          # servisin karo ürettiği en yakın düzey; ötesinde son karo büyütülür
 
 
 # ---------------------------------------------------------------- yardımcılar
@@ -377,7 +378,7 @@ def harita(alan, yer, dist, katmanlar=None, egim_esik=None, aday=False):
     katmanlar = katmanlar or VARSAYILAN
     m = folium.Map(location=konum(yer), zoom_start=14, tiles=None)
     for ad, url in ALTLIKLAR.items():
-        folium.TileLayer(url, attr=f"Esri | {ATIF}", name=ad, show=(ad == "Açık gri")).add_to(m)
+        folium.TileLayer(url, attr=f"Esri | {ATIF}", name=ad, max_zoom=20, max_native_zoom=ALTLIK_ZOOM[ad], show=(ad == "Açık gri")).add_to(m)
     for k in katmanlar:
         gdf = getir(alan, yer, dist, k)
         if not len(gdf):
@@ -1475,7 +1476,7 @@ def hex_harita(hx, sutun="nufus", renk="YlOrRd", yer=None):
         yer = (c.y, c.x)
     m = folium.Map(location=konum(yer), zoom_start=13, tiles=None)
     for ad, url in ALTLIKLAR.items():
-        folium.TileLayer(url, attr=f"Esri | {ATIF} | {NUFUS_ATIF}", name=ad, show=(ad == "Açık gri")).add_to(m)
+        folium.TileLayer(url, attr=f"Esri | {ATIF} | {NUFUS_ATIF}", name=ad, max_zoom=20, max_native_zoom=ALTLIK_ZOOM[ad], show=(ad == "Açık gri")).add_to(m)
     g = hx[hx[sutun].notna()] if sutun in hx.columns else hx.iloc[0:0]
     if not len(g) or g[sutun].nunique() < 2:
         print(f"'{sutun}' sütununda gösterilecek değişken değer yok.")
@@ -1813,7 +1814,7 @@ def zemin_harita(alan, yer, dist, zemin=None):
         zemin, _ = vs30(alan, yer, dist)
     m = folium.Map(location=konum(yer), zoom_start=13, tiles=None)
     for ad, url in ALTLIKLAR.items():
-        folium.TileLayer(url, attr=f"Esri | {ATIF} | {DEM_ATIF}", name=ad, show=(ad == "Açık gri")).add_to(m)
+        folium.TileLayer(url, attr=f"Esri | {ATIF} | {DEM_ATIF}", name=ad, max_zoom=20, max_native_zoom=ALTLIK_ZOOM[ad], show=(ad == "Açık gri")).add_to(m)
     for sinif, grp in zemin.groupby("sinif"):
         grp.explore(m=m, color=TBDY_RENK.get(sinif, "#888"), style_kwds={"fillOpacity": 0.55, "weight": 0.5},
                     name=f"{sinif} (Vs30≈{grp['vs30_ort'].iloc[0]:.0f} m/s)" if pd.notna(grp['vs30_ort'].iloc[0]) else sinif)
@@ -2735,7 +2736,7 @@ def obruk_harita(alan, yer, dist, oncelik=None):
     oncelik = oncelik if oncelik is not None else obruk(alan, yer, dist)
     m = folium.Map(location=konum(yer), zoom_start=14, tiles=None)
     for ad, url in ALTLIKLAR.items():
-        folium.TileLayer(url, attr=f"Esri | {ATIF}", name=ad, show=(ad == "Uydu")).add_to(m)
+        folium.TileLayer(url, attr=f"Esri | {ATIF}", name=ad, max_zoom=20, max_native_zoom=ALTLIK_ZOOM[ad], show=(ad == "Uydu")).add_to(m)
     renk = {"yüksek": "#b2182b", "orta": "#f4a582"}
     for o, g in oncelik.groupby("oncelik"):
         g.explore(m=m, color=renk.get(o, "#999"), style_kwds={"fillOpacity": 0.35, "weight": 1}, name=f"öncelik: {o}")
@@ -4435,7 +4436,13 @@ def _uygunluk_ata(hx, alan, crs, durum=None):
     dsi_var = "dsi_taskin_pay" in hx.columns
     dr, kd, gr, ek = [], [], [], []
     em, tp, dp, lpi, ya, fk, ck = (sut(c) for c in ("egim_maks", "taskin_pay", "dsi_taskin_pay", "lpi_maks", "yass_ort", "fay_km", "cokme"))
-    zs = sut("zemin_sinifi", None)
+    zs, dk = sut("zemin_sinifi", None), sut("dik_pay")
+
+    def dik(i):
+        if pd.isna(dk[i]):
+            return ""
+        return f", hücrenin %{100 * dk[i]:.0f}'i ≥ {E['egim_oa']:g}°" + ("; dar bir şerit, yol dolgusu ya da yarma olabilir, yerinde bakılmalı"
+                                                                         if dk[i] < 0.05 else "")
     for i in hx.index:
         b, n = [], []                                    # b: (kod, düzey, gerekçe); n: eksik veri
         if dp[i] >= E["dsi_uoa"]:
@@ -4445,15 +4452,15 @@ def _uygunluk_ata(hx, alan, crs, durum=None):
         elif tp[i] >= E["taskin_pay"]:
             b.append(("ÖA-3", "önlemli", f"dere yükselme senaryosunda payı %{100 * tp[i]:.0f}; UOA-3 olup olmadığı DSİ verisiyle"))
         if em[i] >= E["egim_aje"]:
-            b.append(("AJE", "ayrıntılı etüt", f"en çok eğim {em[i]:.0f}°; ÖA-2.1 / UOA-2.1 ayrımı şev analiziyle"))
+            b.append(("AJE", "ayrıntılı etüt", f"en çok eğim {em[i]:.0f}°{dik(i)}; ÖA-2.1 / UOA-2.1 ayrımı şev analiziyle"))
         elif em[i] >= E["egim_oa"]:
-            b.append(("ÖA-2.1", "önlemli", f"en çok eğim {em[i]:.0f}°"))
+            b.append(("ÖA-2.1", "önlemli", f"en çok eğim {em[i]:.0f}°{dik(i)}"))
         if em[i] >= E["egim_oa"]:
             n.append("şev duraylılık analizi")
         if lpi[i] > E["lpi_oa"]:
             b.append(("ÖA-1.1", "önlemli", f"LPI {lpi[i]:.1f} (SPT)"))
-        elif pd.isna(lpi[i]) and zs[i] in ("ZD", "ZE") and ya[i] <= 20:
-            n.append("sıvılaşma için SPT")
+        elif pd.isna(lpi[i]) and zs[i] not in ("ZA", "ZB", "ZC") and not ya[i] > 20:      # YASS bilinmiyorsa soru açık kalır
+            n.append("sıvılaşma için SPT ve yeraltı suyu ölçümü")
         if ck[i] in ("orta", "yüksek"):
             b.append(("AJE" if ck[i] == "yüksek" else "ÖA-2.4", "ayrıntılı etüt" if ck[i] == "yüksek" else "önlemli",
                       f"çökme inceleme önceliği {ck[i]}; ÖA-2.4 / UOA-2.4 ayrımı jeofizik ve sondajla"))
@@ -4557,12 +4564,222 @@ def uygunluk_harita(hx):
     g = hx.to_crs(4326)
     x0, y0, x1, y1 = g.total_bounds
     m = folium.Map(location=[(y0 + y1) / 2, (x0 + x1) / 2], zoom_start=14, tiles=None)
-    folium.TileLayer(ALTLIKLAR["Açık gri"], attr="Esri | " + ATIF, name="Açık gri").add_to(m)
+    folium.TileLayer(ALTLIKLAR["Açık gri"], attr="Esri | " + ATIF, name="Açık gri", max_zoom=20, max_native_zoom=ALTLIK_ZOOM["Açık gri"]).add_to(m)
     ad = {"hex_no": "Hücre", "uygunluk": "Durum", "uygunluk_kod": "Sınıf", "uygunluk_gerekce": "Gerekçe", "uygunluk_eksik": "Gereken veri"}
     folium.GeoJson(g[list(ad) + ["geometry"]].to_json(),
                    style_function=lambda f: {"fillColor": UYG_DURUM.get(f["properties"]["uygunluk"], "#ccc"), "color": "#fff",
                                              "weight": 0.5, "fillOpacity": 0.7},
                    tooltip=folium.GeoJsonTooltip(fields=list(ad), aliases=list(ad.values()))).add_to(m)
+    return m
+
+
+# ================================================================ SONDAJ YERİ ÖNERİSİ
+# Yöntem: ağırlıklı kapsama. Hücre ağırlığı = nüfus × tehlike göstergesi. Bir sondajın d uzaklıktaki hücrede giderdiği
+# belirsizlik payı ρ²(d) = exp(−6d/L): üstel korelasyonda tek veriyle basit krigingin varyans azalması (L: etkin menzil).
+# Farklı zemin/topoğrafya biriminde bu pay SONDAJ_BIRIM ile azaltılır. Amaç fonksiyonu alt modüler olduğundan açgözlü seçim
+# en iyi çözümün en az %63'ünü (1 − 1/e) garanti eder: Nemhauser, Wolsey ve Fisher (1978) Math. Programming 14:265–294.
+SONDAJ_MENZIL = 2000.0      # m; varsayım. Sondaj verisi birikince variogramla değiştirilmeli
+SONDAJ_BIRIM = 0.25
+SONDAJ_NOT = ("Bu bir ön araştırma planıdır. Resmî etüt esasları (30.01.2015) sondaj sayısı vermez; homojen dağılım, alüvyon ve "
+              "duraysız alanlarda sıklaştırma ister (Madde 4). Kesin sayı, yer ve derinliği etüdü yapan mühendisler belirler. "
+              "Arazide mülkiyet, altyapı hattı ve makine erişimi ayrıca kontrol edilmeli; OSM'de eksik bina olabilir.")
+
+
+def _acgozlu(W, G, n, once=()):
+    """Σ W·max(G[seçilen]) değerini açgözlü büyütür → (seçilen aday sırası, birikimli pay)."""
+    en = G[list(once)].max(axis=0) if len(once) else np.zeros(G.shape[1])
+    top, sec, pay = W.sum() or 1.0, [], []
+    for _ in range(min(n, G.shape[0])):
+        kaz = (np.maximum(G, en) - en) @ W
+        kaz[sec] = -1
+        k = int(np.argmax(kaz))
+        if kaz[k] <= 1e-12:
+            break
+        sec.append(k)
+        en = np.maximum(en, G[k])
+        pay.append(float(W @ en / top))
+    return sec, pay
+
+
+def _bos_nokta(hucre, engel, aralik=10.0, pay_m=5.0, hedef_m=15.0):
+    """Hücre içinde engellere en az pay_m uzak, merkeze yakın nokta; yoksa None."""
+    from shapely import STRtree, points
+    x0, y0, x1, y1 = hucre.bounds
+    X, Y = np.meshgrid(np.arange(x0 + aralik / 2, x1, aralik), np.arange(y0 + aralik / 2, y1, aralik))
+    p = points(X.ravel(), Y.ravel())
+    p = p[[hucre.contains(q) for q in p]]
+    if not len(p):
+        return None, 0.0
+    d = np.full(len(p), hedef_m)
+    if len(engel):
+        i, u = STRtree(engel).query_nearest(p, return_distance=True, all_matches=False)
+        d[i[0]] = np.minimum(u, hedef_m)
+    if d.max() < pay_m:
+        return None, float(d.max())
+    c = hucre.centroid
+    m = np.array([q.distance(c) for q in p])
+    uygun = d >= min(hedef_m, d.max())
+    k = int(np.argmin(np.where(uygun, m, np.inf)))
+    return p[k], float(d[k])
+
+
+def sondaj_onerisi(alan, yer, dist, n=10, hx=None, menzil_m=SONDAJ_MENZIL, boyut=250, onizleme=True):
+    """n sondajın en çok belirsizlik gidereceği yerler → (öneri tablosu, sayı–bilgi eğrisi).
+
+    hx: ka.uygunluk / ka.sentez çıktısı (verilmezse hesaplanır). Mevcut kuyular (<alan>_sondaj.csv) hesaba katılır.
+    kararlilik: aynı yerin 9 varsayım bileşiminin (3 menzil × 3 ağırlık) kaçında seçildiği; düşükse yer varsayıma bağlıdır.
+    Derinlik ve deneyler: TBDY 2018 Ek 16A. Çıktı: tablo/ (CSV), qgis/ (GeoJSON, KML), raster/ (PNG).
+    """
+    if int(n) < 1:
+        raise ValueError("n en az 1 olmalı.")
+    n = int(n)
+    if hx is None or "uygunluk" not in hx:
+        with _ctx.redirect_stdout(_io.StringIO()):
+            hx, _, _ = uygunluk(alan, yer, dist, boyut, onizleme=False)
+    hx = hx.reset_index(drop=True)
+    crs = hx.crs
+
+    def sut(c, v=np.nan):
+        return hx[c] if c in hx.columns else pd.Series(v, index=hx.index)
+
+    # birim: zemin sınıfı + topoğrafik konum
+    tas, dik = sut("taskin_pay").fillna(0) >= UYG_ESIK["taskin_pay"], sut("egim_maks").fillna(0) >= UYG_ESIK["egim_oa"]
+    konum_ = np.where(dik, "yamaç", np.where(tas, "dere kuşağı", "düzlük"))
+    zs = sut("zemin_sinifi", None)
+    birim = np.array([f"{z if isinstance(z, str) else 'sınıf ?'} {k}" for z, k in zip(zs, konum_)])
+    nuf = sut("nufus", 0.0).fillna(0).to_numpy(float)
+    teh = sut("tehlike", 0.0).fillna(0).to_numpy(float) / 3
+    nn = np.minimum(nuf / max(np.percentile(nuf[nuf > 0], 95), 1), 1) if (nuf > 0).any() else np.ones(len(hx))
+    etutlu = np.where(sut("etut_sinifi", None).map(lambda v: isinstance(v, str)), 0.25, 1.0)
+
+    def agirlik(a, b):
+        return (0.25 + 0.75 * nn) ** a * (0.25 + 0.75 * teh) ** b * etutlu * hx.area.to_numpy() / hx.area.max()
+    P = np.c_[hx.centroid.x, hx.centroid.y]
+    D = np.hypot(P[:, None, 0] - P[None, :, 0], P[:, None, 1] - P[None, :, 1])
+    benzer = np.where(birim[:, None] == birim[None, :], 1.0, SONDAJ_BIRIM)
+
+    def kazanc(L):
+        return np.exp(-6 * D / L) * benzer
+    once = list(np.flatnonzero(sut("kuyu_sayisi", 0).fillna(0).to_numpy() > 0))
+
+    # engeller: bina, yol ekseni, su, demiryolu, kapalı alan
+    engel, eksik = [], []
+    for ad, tampon in (("bina", 0), ("yol", 4), ("su", 10), ("demiryolu", 20), ("kapali", 0)):
+        try:
+            with _ctx.redirect_stdout(_io.StringIO()):
+                g = getir(alan, yer, dist, ad)
+            if len(g):
+                g = g.to_crs(crs).geometry
+                g = g[~g.is_empty & g.notna()]
+                engel += list(g.buffer(tampon) if tampon else g)
+        except Exception:
+            eksik.append(ad)
+    engel = np.array(engel, dtype=object)
+    nokta, bosluk = {}, {}
+
+    def sec(W, G, adet):                                 # yer bulunamayan hücreyi eleyip yeniden seçer
+        G = G.copy()
+        while True:
+            s_, p_ = _acgozlu(W, G, adet, once)
+            kotu = []
+            for k in s_:
+                if k not in nokta:
+                    nokta[k], bosluk[k] = _bos_nokta(hx.geometry[k], engel)
+                if nokta[k] is None:
+                    kotu.append(k)
+            if not kotu:
+                return s_, p_
+            G[kotu] = 0
+    W, G = agirlik(1, 1), kazanc(menzil_m)
+    secilen, pay = sec(W, G, 2 * n)
+    if not secilen:
+        raise ValueError("Uygun sondaj yeri bulunamadı.")
+    temel = float(W @ G[once].max(axis=0) / W.sum()) if once else 0.0
+    # kararlılık: 3 menzil × 3 ağırlık
+    sen = [sec(agirlik(a, b), kazanc(menzil_m * c), n)[0] for c in (0.5, 1, 2) for a, b in ((1, 1), (1, 0), (0, 1))]
+    yakin = 2 * float(np.sqrt(hx.area.max() / 2.598)) * 3 ** 0.5 / 2 * 1.05         # komşu hücre merkezi uzaklığı
+    kar = [sum(D[k, s_].min() <= yakin for s_ in sen) for k in secilen[:n]]
+    rng = np.random.default_rng(0)
+    m_ = min(n, len(hx))
+    rast = np.mean([W @ G[list(rng.choice(len(hx), m_, replace=False)) + once].max(axis=0) for _ in range(300)]) / W.sum()
+
+    from pyproj import Transformer
+    don = Transformer.from_crs(crs, 4326, always_xy=True)
+    sat, gorulen, onceki = [], set(birim[once]), temel
+    for i, k in enumerate(secilen[:n]):
+        lon, lat = don.transform(nokta[k].x, nokta[k].y)
+        z, yer_ = zs[k] if isinstance(zs[k], str) else None, konum_[k]
+        ilk = birim[k] not in gorulen
+        gorulen.add(birim[k])
+        der, ned = (30, "bu birimdeki ilk kuyu; yerel zemin sınıfı üst 30 m'den (TBDY 16.4)") if ilk else (20, "TBDY 16A.1.4(d) en az 20 m")
+        if yer_ == "yamaç":
+            ned += "; olası kayma yüzeyinin altına kadar (16A.1.4c)"
+        dn = ["SPT (1,5 m'de bir)", "YASS ölçümü", "elek + hidrometre + kıvam limitleri"]
+        if z not in ("ZA", "ZB", "ZC"):
+            dn.append("sıvılaşma değerlendirmesi (16.6)")
+        if yer_ == "yamaç":
+            dn.append("örselenmemiş örnekte kesme / üç eksenli")
+        else:
+            dn.append("kil çıkarsa ödometre ve şişme")
+        if ilk:
+            dn.append("yanında MASW (Vs30)")
+        if isinstance(sut("cokme", None)[k], str):
+            dn.append("ERT (boşluk)")
+        neden = [f"{nuf[k]:.0f} kişi"] if nuf[k] else []
+        bl = sut("belirleyen", None)[k]
+        neden += [f"gösterge: {bl}"] if isinstance(bl, str) else []
+        sat.append({"oneri": f"ÖS-{i + 1}", "hex_no": int(hx["hex_no"][k]), "enlem": round(lat, 6), "boylam": round(lon, 6),
+                    "birim": birim[k], "derinlik_m": der, "kazanc_yuzde": round(100 * (pay[i] - onceki), 1),
+                    "kararlilik": f"{kar[i]}/9", "neden": ", ".join(neden), "derinlik_gerekcesi": ned,
+                    "deneyler": "; ".join(dn), "bina_yol_bosluk_m": round(bosluk[k], 0)})
+        onceki = pay[i]
+    t = gpd.GeoDataFrame(sat, geometry=[nokta[k] for k in secilen[:n]], crs=crs)
+    egri = pd.DataFrame({"sondaj": range(len(pay) + 1), "bilgi_yuzde": np.round(100 * np.array([temel] + pay), 1)})
+    kok = f"{alan}_{dist}_sondaj_onerisi"
+    t.drop(columns="geometry").to_csv(f"{_ck(alan, 'tablo')}/{kok}.csv", index=False, encoding="utf-8-sig")
+    t.to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{kok}.geojson", driver="GeoJSON")
+    yer_im = "".join(f"<Placemark><name>{q['oneri']}</name><description>{q['derinlik_m']} m. {q['deneyler'].replace('&', 've').replace('<', '')}"
+                     f"</description><Point><coordinates>{q['boylam']},{q['enlem']}</coordinates></Point></Placemark>" for q in sat)
+    with open(f"{_ck(alan, 'qgis')}/{kok}.kml", "w", encoding="utf-8") as fh:
+        fh.write(f'<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>{yer_im}</Document></kml>')
+    print(f"{len(t)} sondaj, toplam {t['derinlik_m'].sum()} m" + (f" | mevcut kuyulu hücre: {len(once)}" if once else ""))
+    print(t[["oneri", "enlem", "boylam", "birim", "derinlik_m", "kazanc_yuzde", "kararlilik", "neden"]].to_string(index=False))
+    print(f"\nGiderilen ağırlıklı belirsizlik: %{100 * pay[min(n, len(pay)) - 1]:.0f} | aynı sayıda rastgele nokta: %{100 * rast:.0f}")
+    print("Sayı artarsa: " + ", ".join(f"{q.sondaj} → %{q.bilgi_yuzde:.0f}" for q in egri.itertuples()
+                                      if q.sondaj in {max(1, n // 2), n, n + n // 2, 2 * n}))
+    print(f"Yüzdeler {menzil_m:g} m etkin menzil varsayımına bağlıdır; sıralama için kullanın. Kararlılığı 5/9'un altındaki yerler varsayıma duyarlıdır.")
+    if eksik:
+        print("⚠ Okunamayan engel katmanı:", ", ".join(eksik))
+    print("⚠", SONDAJ_NOT)
+    fig = Figure(figsize=(6.2, 6.2), facecolor="white")
+    ax = fig.add_axes([0.01, 0.01, 0.98, 0.98])
+    W_ = W / W.max()
+    from matplotlib import colormaps
+    hx.plot(ax=ax, color=[colormaps["YlOrBr"](0.05 + 0.6 * v) for v in W_], edgecolor="white", linewidth=0.3)
+    ax.scatter(t.geometry.x, t.geometry.y, s=46, c="#12324a", edgecolors="white", linewidths=1, zorder=3)
+    for q in t.itertuples():
+        ax.annotate(q.oneri, (q.geometry.x, q.geometry.y), xytext=(6, 5), textcoords="offset points", fontsize=8, color="#12324a", zorder=4)
+    ax.set_aspect("equal")
+    ax.set_axis_off()
+    hedef = f"{_ck(alan, 'raster')}/{kok}.png"
+    fig.savefig(hedef, dpi=160)
+    if onizleme:
+        _onizle(hedef)
+    return t, egri
+
+
+def sondaj_onerisi_harita(t, hx=None):
+    """Önerilen sondajlar uydu/gri altlıkta; noktaya gelince derinlik, deneyler ve gerekçe görünür."""
+    g = t.to_crs(4326)
+    m = uygunluk_harita(hx) if hx is not None else folium.Map(location=[g.geometry.y.mean(), g.geometry.x.mean()], zoom_start=14, tiles=None)
+    for ad in (["Uydu"] if hx is not None else ["Açık gri", "Uydu"]):
+        folium.TileLayer(ALTLIKLAR[ad], attr="Esri | " + ATIF, name=ad, max_zoom=20, max_native_zoom=ALTLIK_ZOOM[ad],
+                         show=ad == "Açık gri").add_to(m)
+    for q in g.itertuples():
+        yazi = f"<b>{q.oneri}</b> · {q.derinlik_m} m<br>{q.birim}<br>{q.neden}<br>{q.deneyler}<br>kararlılık {q.kararlilik}"
+        folium.CircleMarker([q.geometry.y, q.geometry.x], radius=7, color="#fff", weight=2, fill=True, fill_color="#12324a",
+                            fill_opacity=1, tooltip=folium.Tooltip(yazi)).add_to(m)
+    folium.LayerControl().add_to(m)
     return m
 
 
@@ -4600,6 +4817,8 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
                     dk.transform, dk.crs)
         hx = _zonal(hx, ek, "egim_ort", "ort")
         hx = _zonal(hx, ek, "egim_maks", "maks")
+        hx = _zonal(hx, Katman("d", np.where(np.isfinite(ek.dizi), (ek.dizi >= UYG_ESIK["egim_oa"]).astype("float32"), np.nan),
+                               ek.transform, ek.crs), "dik_pay", "ort")
     vr = dene("vs30", lambda: _vs30_raster(alan, yer, dist))
     if vr is not None:
         hx = _zonal(hx, Katman("vs30", vr[0], vr[1], vr[2]), "vs30_ort", "ort")
@@ -4855,7 +5074,7 @@ def sentez_harita(hx):
     g = hx.to_crs(4326)
     x0, y0, x1, y1 = g.total_bounds
     m = folium.Map(location=[(y0 + y1) / 2, (x0 + x1) / 2], zoom_start=14, tiles=None)
-    folium.TileLayer(ALTLIKLAR["Açık gri"], attr="Esri | " + ATIF, name="Açık gri").add_to(m)
+    folium.TileLayer(ALTLIKLAR["Açık gri"], attr="Esri | " + ATIF, name="Açık gri", max_zoom=20, max_native_zoom=ALTLIK_ZOOM["Açık gri"]).add_to(m)
     alanlar = [c for c in ("oncelik", "uygunluk", "on_uygunluk", "uygunluk_eksik", "rehber", "nufus", "zemin_sinifi", "taskin_pay", "lst_ort") if c in g]
     folium.GeoJson(g[alanlar + ["geometry"]].to_json(),
                    style_function=lambda f: {"fillColor": ONCELIK_RENK.get(f["properties"]["oncelik"], "#ccc"),

@@ -1,5 +1,12 @@
 # Sürümler
 
+## 0.29.0 — sondaj yeri önerisi
+- `sondaj_onerisi(alan, yer, dist, n)`, `sondaj_onerisi_harita()`: n sondajın en çok belirsizlik gidereceği yerler; nüfus × tehlike
+  ağırlığı, mevcut kuyular, zemin/topoğrafya birimi. Bina, yol, su ve demiryolundan uzak nokta; derinlik ve deneyler TBDY Ek 16A.
+  9 varsayım bileşiminde kararlılık puanı, rastgele yerleşimle kıyas, KML çıktısı.
+- Uygunluk: yeraltı suyu bilinmeyen gevşek zeminde sıvılaşma sorusu açık kalır (önceden "uygun" denebiliyordu).
+- Eğim gerekçesine hücrenin dik payı (`dik_pay`) eklendi. Etkileşimli haritalarda çok yaklaşınca kaybolan altlık düzeltildi.
+
 ## 0.28.0 — yerleşime uygunluk ön sınıflaması
 - `uygunluk()`, `uygunluk_harita()`: hücre bazında UA / ÖA / AJE / UOA ön sınıfı, gerekçe ve kesinleşmesi için gereken veri listesi.
   Kodlar Etüt Esasları'ndan (30.01.2015); dayanak MPYY Madde 21(6)–(7). Resmî metin sayısal eşik vermediği için eşikler `UYG_ESIK`'te

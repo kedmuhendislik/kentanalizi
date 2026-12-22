@@ -350,6 +350,7 @@ ADIMLAR += [
     ("denetim", lambda: ka.denetim(ag=False)),
     ("sentez_rehber", lambda: _sentez()),
     ("uygunluk", lambda: _uygunluk()),
+    ("sondaj_onerisi", lambda: _sondaj_onerisi()),
     ("kesit", lambda: ka.kesit(A, Y, R, aci=0, onizleme=False)),
     ("levha_A2", lambda: _levha()),
 ]
@@ -471,7 +472,44 @@ def _uygunluk():
     c4 = u.geometry.centroid.to_crs(4326)
     pd.DataFrame({"kuyu": ["a", "b", "c"], "enlem": c4.y.values, "boylam": c4.x.values}).to_csv(f"{ka.VERI}/uyg/uyg_sondaj.csv", index=False)
     v = ka._uygunluk_ata(u, "uyg", 5258)
+    u["yass_ort"] = np.nan                               # YASS bilinmiyorsa ZD hücre yine uygun olamaz
+    v2 = ka._uygunluk_ata(u.copy(), "uyg", 5258)
+    assert v2["uygunluk"].iloc[1] == "veri yetersiz" and "yeraltı suyu" in v2["uygunluk_eksik"].iloc[1]
+    u["yass_ort"] = [np.nan, 25.0, np.nan]               # su 25 m'de: sıvılaşma sorusu kapanır (TBDY 16.6: 20 m)
+    assert ka._uygunluk_ata(u.copy(), "uyg", 5258)["uygunluk"].iloc[1] == "uygun"
+    u["egim_maks"], u["dik_pay"] = 17.0, [0.02, 0.4, np.nan]
+    g_ = ka._uygunluk_ata(u.copy(), "uyg", 5258)["uygunluk_gerekce"]
+    assert "yol dolgusu" in g_.iloc[0] and "%40" in g_.iloc[1] and "yol dolgusu" not in g_.iloc[1]
     assert list(v["uygunluk"]) == ["uygun", "veri yetersiz", "veri yetersiz"], list(v["uygunluk"])
+
+
+def _sondaj_onerisi():
+    import itertools
+    # açgözlü seçim: kaba kuvvetle bulunan en iyinin ≥ %63'ü, kazançlar azalan, mevcut kuyu tekrar seçilmez
+    rg = np.random.default_rng(3)
+    for _ in range(20):
+        P = rg.uniform(0, 3000, (12, 2))
+        G = np.exp(-6 * np.hypot(*(P[:, None] - P[None]).transpose(2, 0, 1)) / 2000)
+        W = rg.uniform(0.1, 1, 12)
+        s_, p_ = ka._acgozlu(W, G, 3)
+        eniyi = max(W @ G[list(c)].max(axis=0) for c in itertools.combinations(range(12), 3)) / W.sum()
+        assert 0.632 * eniyi <= p_[-1] <= eniyi + 1e-9
+        k = np.diff([0] + p_)
+        assert (np.diff(k) <= 1e-9).all()
+        assert s_[0] not in ka._acgozlu(W, G, 3, once=[s_[0]])[0]
+    hx, _, _ = ka.uygunluk(A, Y, R, onizleme=False)
+    t, eg = ka.sondaj_onerisi(A, Y, R, n=6, hx=hx, onizleme=False)
+    assert len(t) == 6 and t["hex_no"].is_unique and eg["bilgi_yuzde"].is_monotonic_increasing
+    assert not set(t["hex_no"]) & set(hx.loc[hx["kuyu_sayisi"] > 0, "hex_no"])
+    assert t["derinlik_m"].isin([20, 30]).all() and (t["bina_yol_bosluk_m"] >= 5).all()
+    b, _, _ = ka._binalar_m(A, Y, R)
+    assert min(b.distance(q).min() for q in t.to_crs(b.crs).geometry) >= 5, "öneri binaya çok yakın"
+    ic = gpd.sjoin(t[["oneri", "geometry"]], hx[["hex_no", "geometry"]].to_crs(t.crs), predicate="within")
+    assert list(ic["hex_no"]) == list(t["hex_no"])
+    import xml.dom.minidom as xm
+    d = xm.parse(f"{ka.CIKTI}/{A}/qgis/{A}_{R}_sondaj_onerisi.kml")
+    assert len(d.getElementsByTagName("Placemark")) == 6
+    ka.sondaj_onerisi_harita(t, hx), ka.sondaj_onerisi_harita(t)
 
 
 def _sahte_fay():
@@ -678,6 +716,7 @@ for ad, f in ADIMLAR:
         hatalar.append(ad)
         print(f"✗ {ad}")
         traceback.print_exc()
-shutil.rmtree(KOK, ignore_errors=True)
+if not os.environ.get("KA_KALSIN"):
+    shutil.rmtree(KOK, ignore_errors=True)
 print(f"\n{len(ADIMLAR) - len(hatalar)}/{len(ADIMLAR)} başarılı", "| HATALI: " + ", ".join(hatalar) if hatalar else "")
 sys.exit(1 if hatalar else 0)

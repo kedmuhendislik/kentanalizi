@@ -133,6 +133,7 @@ Yenişehir, Bayındır, Çalıtepe) ölçüm ZC iken tahminin ZD kalması.
 | Karaaslan (2024) YL tezi — Sason kaynak suları | tez, ölçülmüş veri | **bilgi** | kent dışında (Sason); su kalitesi kapsam dışı |
 | Dinç ve Keskin (2017) — Hasankeyf petrografisi | hakemli makale | **bilgi** | bölgesel stratigrafi (Germav, Gercüş, Hoya, Şelmo) |
 | Kumar ve Swami (2021) — Python for Geospatial Analysis and GIS | düşük nitelikli dergi | **ret** | yazım ve içerik hataları ("GeoPandus", "Shapley"), yöntem içermiyor |
+| TBDY 2018 Ek 16A (16A.1.4, 16A.2, 16A.3) | yönetmelik metni | **kabul** | sondaj önerisi: en az 20 m (16A.1.4d), 1,5 m'de bir SPT (16A.2.1), YASS ölçümü (16A.2.6), sınıflandırma (16A.3.2) |
 
 Ek doğrulamalar (web): Planetary Computer varlık adları ve ölçek katsayıları (Landsat lwir11: 0,00341802 / 149,0 K;
 yansıma 0,0000275 / −0,2), Landsat QA_PIXEL bitleri (USGS), Sentinel-2 işlem temeli 04.00 ofseti (−1000, ESA),
