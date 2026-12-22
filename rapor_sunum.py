@@ -796,16 +796,15 @@ def uret(ka, alan, yer, dist, kapsam="temel", uydu=True, baslik=None, hazirlayan
             olc = "nufus" if "nufus" in ka_ else "maruziyet_olcu"
             ka_ = ka_.sort_values(["_s", olc], ascending=[True, False]).head(12)
             no = {h_: i + 1 for i, h_ in enumerate(ka_["hex_no"])}
-            B.p(f"Alan, kenarı {s(boyut)} m olan altıgen hücrelere bölünmüştür. Her hücrede eğim, taşkın, zemin, sıvılaşma, çökme ve fay göstergelerinin en yükseği tehlike "
+            B.p(f"Alan, kenarı {s(boyut)} m olan altıgen hücrelere bölünmüştür. Her hücrede eğim, taşkın, zemin, sıvılaşma, çökme ve fay göstergeleri birlikte tehlike "
                 "düzeyini; yaşayan nüfus ise etkilenme düzeyini belirler. İkisi birlikte inceleme önceliğini verir.")
             B.yan(M.hex(hx, [rn.get(o, "#f7f7f7") for o in hx["oncelik"]], etiket=no), f"İnceleme önceliği. Numaralar Çizelge {B.nc + 1} ile aynıdır.",
                   lejant([(c, f"{o.capitalize()}: {s(say.get(o, 0))} hücre" if o != "boş" else f"Yerleşim yok: {s(say.get(o, 0))} hücre") for o, c in CQ]))
-            NED = {"t_egim": "eğim", "t_taskin": "taşkın", "t_zemin": "zemin", "t_sivilasma": "sıvılaşma", "t_cokme": "çökme", "t_fay": "fay"}
             c4 = ka_.geometry.representative_point().to_crs(4326)
             if len(ka_):
                 B.cizelge("Önce incelenmesi önerilen hücreler.", ["No", "Merkez (enlem, boylam)", "Öncelik", "Belirleyen gösterge", "Nüfus", "En çok eğim (°)", "Taşkın payı (%)"],
                           [[no[r["hex_no"]], f"{s(c.y, 5)}, {s(c.x, 5)}", r["oncelik"].capitalize(),
-                            ", ".join(v for k, v in NED.items() if r.get(k, 0) == r["tehlike"] and r["tehlike"] > 0).capitalize() or "–",
+                            str(r.get("belirleyen") or "–").capitalize(),
                             s(r.get("nufus")), s(r.get("egim_maks"), 1), s(100 * r["taskin_pay"]) if pd.notna(r.get("taskin_pay")) else "–"]
                            for r, c in zip(ka_.to_dict("records"), c4)], (4, 5, 6))
             cy_ = int(say.get("çok yüksek", 0))

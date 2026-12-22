@@ -420,6 +420,15 @@ def _sentez():
     hx, mat, kt = ka.sentez(A, Y, R, senaryo_m=2.0, onizleme=False)
     assert mat.to_numpy().sum() > 0 and "oncelik" in hx.columns and "on_uygunluk" in hx.columns
     assert {"fay_km", "t_fay", "gunes_2saat_pay", "z0_m"} <= set(hx.columns), hx.attrs.get("durum")
+    assert (hx["t_taskin"] <= 2).all() and (hx["t_taskin"] == 2).any(), "doğrulanmamış taşkın düzey 3 veremez"
+    t3 = hx[hx["tehlike"] == 3]
+    assert ((t3["tetik_sayisi"] >= 2) | (t3[["t_egim", "t_sivilasma", "t_cokme"]].max(axis=1) == 3)).all()
+    assert "ndvi_yaz_ort" in hx and hx["belirleyen"].notna().any()
+    dsi = f"{ka.VERI}/{A}/{A}_dsi_taskin.geojson"
+    hx[hx["t_taskin"] == 2].head(1)[["geometry"]].to_crs(4326).to_file(dsi, driver="GeoJSON")
+    hd, _, _ = ka.sentez(A, Y, R, senaryo_m=2.0, onizleme=False)
+    os.remove(dsi)
+    assert (hd["t_taskin"] == 3).sum() >= 1, "DSİ sınırı düzey 3 vermeli"
     assert (hx["t_fay"] == 2).any() and "R8" in set(kt["kod"]), "fay bandı/rehber R8 yok"
     ka.sentez_harita(hx)
 

@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.26.0"
+SURUM = "0.27.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -3445,7 +3445,7 @@ def bitki(alan, yer, dist, yil=None, aylar=(3, 6), bulut=30, sahne=3, res=10, ye
     Böylece erken hasat edilen tahıl ile geç yeşeren sulu tarım aynı haritada görünür."""
     import datetime as _dt
     yil = yil or (_dt.date.today().year - 1)
-    yol = _vy(alan, dist, f"ndvitepe_{yil}_{aylar[0]:02d}{aylar[1]:02d}_{res}", "tif")
+    yol = _vy(alan, dist, f"ndvi{'tepe' if tuple(aylar) == (3, 6) else 'donem'}_{yil}_{aylar[0]:02d}{aylar[1]:02d}_{res}", "tif")
     if os.path.exists(yol) and not yeniden:
         a, tr, crs, et = _raster_oku(yol)
         nsahne = et.get("sahne", "?")
@@ -3505,7 +3505,7 @@ def bitki(alan, yer, dist, yil=None, aylar=(3, 6), bulut=30, sahne=3, res=10, ye
     print(t.to_string(index=False))
     print("⚠", BITKI_NOT)
     print("Kaynak:", UYDU_ATIF["s2"], "|", UYDU_ATIF["worldcover"])
-    _hizli_harita(k, "RdYlGn", f"{alan}_{dist}_ndvi", -0.1, 0.8, alan=alan, onizleme=onizleme)
+    _hizli_harita(k, "RdYlGn", f"{alan}_{dist}_ndvi" + ("" if tuple(aylar) == (3, 6) else f"_{aylar[0]:02d}{aylar[1]:02d}"), -0.1, 0.8, alan=alan, onizleme=onizleme)
     return k, t
 
 
@@ -4481,6 +4481,9 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
         br = dene("NDVI", lambda: bitki(alan, yer, dist, onizleme=False))
         if br is not None:
             hx = _zonal(hx, br[0], "ndvi_ort", "ort")
+        by = dene("yaz NDVI", lambda: bitki(alan, yer, dist, aylar=(6, 8), onizleme=False))      # sıcaklıkla aynı mevsim
+        if by is not None:
+            hx = _zonal(hx, by[0], "ndvi_yaz_ort", "ort")
     if erisim_ekle:
         er = dene("erişim", lambda: erisim(alan, yer, dist, boyut=boyut, onizleme=False))
         if er is not None:
@@ -4495,7 +4498,15 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
     em = sut("egim_maks")
     t_egim = np.select([em >= 30, em >= 15], [3, 2], 0)
     tp = sut("taskin_pay").fillna(0)
-    t_taskin = np.select([tp >= 0.25, tp > 0.05, tp > 0], [3, 2, 1], 0)
+    t_taskin = np.select([tp >= 0.25, tp > 0.05], [2, 1], 0)          # HAND senaryosu tek başına en fazla 2
+    dsi = f"{VERI}/{alan}/{alan}_dsi_taskin.geojson"
+    if os.path.exists(dsi):                                            # DSİ taşkın yayılım sınırı: resmî veri, 3'e çıkabilir
+        g_ = gpd.read_file(dsi).to_crs(crs)
+        kes = gpd.overlay(g_[["geometry"]].dissolve(), hx[["hex_no", "geometry"]], how="intersection")
+        hx["dsi_taskin_pay"] = (hx["hex_no"].map(kes.assign(a=kes.area).groupby("hex_no")["a"].sum()) / hx.area).fillna(0).round(3)
+        dp = hx["dsi_taskin_pay"]
+        t_taskin = np.maximum(t_taskin, np.select([dp >= 0.25, dp > 0.05, dp > 0], [3, 2, 1], 0))
+        durum["DSİ taşkın"] = "var"
     zs = sut("zemin_sinifi", None)
     t_zemin = np.select([zs == "ZE", zs == "ZD"], [2, 1], 0)
     lpi = sut("lpi_maks")
@@ -4507,8 +4518,12 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
     hx["t_egim"], hx["t_taskin"], hx["t_zemin"], hx["t_sivilasma"], hx["t_cokme"] = t_egim, t_taskin, t_zemin, t_sivi, t_cokme
     hx["t_fay"] = t_fay
     T = hx[["t_egim", "t_taskin", "t_zemin", "t_sivilasma", "t_cokme", "t_fay"]]
-    hx["tehlike"] = T.max(axis=1)
     hx["tetik_sayisi"] = (T >= 2).sum(axis=1)
+    # en üst düzey: bir göstergenin kendisi 3 (sondaj, DSİ, eğim ≥ 30°, çökme) ya da iki ayrı gösterge aynı hücrede ≥ 2
+    hx["tehlike"] = np.where(hx["tetik_sayisi"] >= 2, 3, T.max(axis=1))
+    GOSTERGE = {"t_egim": "eğim", "t_taskin": "taşkın", "t_zemin": "zemin", "t_sivilasma": "sıvılaşma", "t_cokme": "çökme", "t_fay": "fay"}
+    hx["belirleyen"] = [", ".join(ad for c, ad in GOSTERGE.items() if v[c] >= min(max(v.values()), 2) and v[c] > 0) or None
+                        for v in T.to_dict("records")]
     etiket = []
     for r in hx.itertuples():
         e = []
@@ -4540,7 +4555,7 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
     hx["oncelik"] = [ONCELIK[int(t)][int(m)] if m > 0 else "boş" for t, m in zip(hx["tehlike"], hx["maruziyet"])]
     # rehber kararları
     kararlar = []
-    medyan_ndvi = sut("ndvi_ort").median()
+    medyan_ndvi = sut("ndvi_yaz_ort").median()
     yogunluk = sut("nufus", 0).fillna(0) / (hx.area / 1e4)
     hx["yogunluk_kisi_ha"] = yogunluk.round(0)
     for r in hx.itertuples():
@@ -4553,7 +4568,7 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
         if r.t_taskin >= 2 and sut("bina", 0).fillna(0).at[i] > 0:
             k.append("R3")
         kume = sut("lst_ort_kume", "").at[i]
-        if kume == "sıcak nokta" and sut("ndvi_ort").at[i] < medyan_ndvi and (
+        if kume == "sıcak nokta" and sut("ndvi_yaz_ort").at[i] < medyan_ndvi and (
                 not np.isfinite(sut("yesil_m2_kisi").at[i]) or sut("yesil_m2_kisi").at[i] < YESIL_STANDART):
             k.append("R4")
         kap = [sut(c).at[i] for c in ("kapsam_ilkokul_%", "kapsam_aile_sagligi_%", "kapsam_oyun_alani_%") if c in hx]
@@ -4611,16 +4626,21 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
     if "z0_m" in hx:
         bulgular.append(f"Pürüz uzunluğu z0 medyanı {hx['z0_m'].median():.2f} m; z0 ≤ 0,25 m (havalandırma koridoru "
                         f"adayı) {int((hx['z0_m'] <= 0.25).sum())} altıgen.")
-    if "lst_ort" in hx and "ndvi_ort" in hx:
+    if "lst_ort" in hx and "ndvi_yaz_ort" in hx:
         from scipy.stats import spearmanr
-        m = hx[["lst_ort", "ndvi_ort", "yogunluk_bsf_%"]].dropna() if "yogunluk_bsf_%" in hx else hx[["lst_ort", "ndvi_ort"]].dropna()
+        m = hx[["lst_ort", "ndvi_yaz_ort", "yogunluk_bsf_%"]].dropna() if "yogunluk_bsf_%" in hx else hx[["lst_ort", "ndvi_yaz_ort"]].dropna()
         if len(m) > 10:
-            r1 = spearmanr(m["lst_ort"], m["ndvi_ort"])[0]
-            bulgular.append(f"Yüzey sıcaklığı ile NDVI arasında ρ = {r1:+.2f}" + (
+            r1 = spearmanr(m["lst_ort"], m["ndvi_yaz_ort"])[0]
+            bulgular.append(f"Yaz yüzey sıcaklığı ile yaz NDVI arasında ρ = {r1:+.2f}" + (
                 f"; bina taban oranıyla ρ = {spearmanr(m['lst_ort'], m['yogunluk_bsf_%'])[0]:+.2f}." if "yogunluk_bsf_%" in m else "."))
     # çıktılar
     print("Katmanlar:", ", ".join(f"{k}: {v}" for k, v in durum.items()))
     print("\nÖncelik dağılımı (altıgen):", hx["oncelik"].value_counts().to_dict())
+    ust = hx[(hx["tehlike"] >= 2) & (hx["maruziyet"] > 0)]
+    if len(ust):
+        print("Düzey 2–3 hücreleri belirleyen gösterge:", ust["belirleyen"].value_counts().to_dict())
+    if "DSİ taşkın" not in durum:
+        print(f"DSİ taşkın sınırı yok: HAND senaryosu tek başına en fazla düzey 2 verir ({alan}_dsi_taskin.geojson ekleyin).")
     print("Tehlike × maruziyet matrisi (altıgen sayısı):")
     print(mat.to_string())
     if bulgular:

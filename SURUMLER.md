@@ -1,5 +1,10 @@
 # Sürümler
 
+## 0.27.0 — tehlike düzeyi ve ısı
+- `sentez()`: HAND taşkın senaryosu tek başına en fazla düzey 2 verir. Düzey 3 için DSİ taşkın sınırı (`veri/<alan>/<alan>_dsi_taskin.geojson`),
+  kendi başına 3 veren bir gösterge (sondajla sıvılaşma, eğim ≥ 30°, çökme) ya da aynı hücrede iki ayrı gösterge (≥ 2) gerekir. `belirleyen` sütunu eklendi.
+- Isı–bitki ilişkisi ve R4, sıcaklıkla aynı mevsimin (haziran–ağustos) NDVI'ını kullanır.
+
 ## 0.26.0 — yeni teknik rapor
 - `rapor()` baştan yazıldı (`rapor_sunum.py`): kapak, özet, numaralı şekil/çizelge, lejantlı ve ölçekli haritalar, A4 PDF (weasyprint) ve HTML.
   Ham hesap çıktısı rapordan çıkarıldı, `*_hesap_gunlugu.txt` dosyasına yazılır. Fontlar `fontlar/` (Literata, Schibsted Grotesk; OFL).
