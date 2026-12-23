@@ -283,6 +283,7 @@ def _sahte_oku(href, tr, shape, crs, yontem="nearest", kayip=None):
     raise KeyError(k)
 
 
+GERCEK_OKU = ka._stac_oku
 ka._stac_ara = _sahte_ara
 ka._stac_oku = _sahte_oku
 
@@ -354,6 +355,8 @@ ADIMLAR += [
     ("taskin", lambda: _taskin()),
     ("yagis", lambda: _yagis()),
     ("vaka_verisi", lambda: _vaka_verisi()),
+    ("arazi_modeli_ve_sinama", lambda: _arazi_sinama()),
+    ("bina_yasi", lambda: _bina_yasi()),
     ("deprem_hasar", lambda: _deprem_hasar()),
     ("taskin_sondaj_konum_poster", lambda: _yeni_posterler()),
     ("kesit", lambda: ka.kesit(A, Y, R, aci=0, onizleme=False)),
@@ -545,7 +548,7 @@ def _taskin():
         d_ + "_yagis_yillik.csv", index=False)
     olay = {"ad": "deneme", "debi": 60.0, "havza_km2": 30.0, "alan_ha": 50, "bina": 100, "nufus": 100, "kaynak": "test"}
     kat, kt, mt = ka.taskin(A, Y, R, havza_dist=6000, kanal={"kapasite": 0.0, "havza_km2": 1e9}, olay=olay, onizleme=False)
-    assert set(kat) == {"100normal", "100doygun", "500normal", "500doygun", "olay", "olay_tikali"}
+    assert set(kat) == {"100normal", "100doygun", "500normal", "500doygun", "olay", "olay_tikali", "olay_yan"}
     ana = kt.iloc[0]
     assert ana["dere"] == "Deneme Deresi" and 25 < ana["havza_km2"] < 60 and not ana["havza_kesik"], ana
     assert ana["Q100_normal"] < ana["Q500_normal"] < ana["Q500_doygun"] and ana["Q100_normal"] < ana["Q100_doygun"]
@@ -615,9 +618,95 @@ def _vaka_verisi():
     dz = np.zeros((100, 100), "float32")
     dz[35:42] = 1.0
     kt_ = ka.Katman("t", dz, from_origin(cx - 1500, cy + 1500, 30, 30), utm)
-    r = ka.taskin_kiyas(A, Y, R, {"olay": kt_, "olay_tikali": kt_})
+    r = ka.taskin_kiyas(A, Y, R, {"olay": kt_, "olay_tikali": kt_}, senaryo=("olay", "olay_tikali"))
     assert len(r) == 5 and r["resmi_hasarli"].iloc[0] == 254 and (r["olay"] <= r["bina"]).all() and r["olay"].sum() > 0
     assert ka.taskin_kiyas(A, (39.9, 32.8), R, {}) is None
+
+
+def _arazi_sinama():
+    """Binasız arazi modeli: ölçek algılama, ızgara uyumu; çukur eşiği; dört düzenli sınama."""
+    z6, tr6, _ = ka.dem(A, Y, 6000)
+    f = f"{ka.VERI}/{A}/_g.tif"
+    with rasterio.open(f, "w", driver="GTiff", height=z6.shape[0], width=z6.shape[1], count=1, dtype="int32", crs=utm, transform=tr6,
+                       nodata=-2147483647) as h:
+        h.write(np.round((z6 - 1.0) * 10).astype("int32"), 1)       # desimetre
+    eski, url = ka._stac_oku, ka.GEDTM30_URL
+    ka._stac_oku, ka.GEDTM30_URL = GERCEK_OKU, f
+    try:
+        a, tr_, _ = ka.arazi_modeli(A, Y, 6000)
+        assert a.shape == z6.shape and abs(np.nanmedian(a - z6) + 1.0) < 0.06
+        olay = {"ad": "deneme", "debi": 60.0, "havza_km2": 30.0, "alan_ha": 50, "bina": 100, "nufus": 100, "kaynak": "test"}
+        ay = dict(havza_dist=6000, kanal={"kapasite": 0.0, "havza_km2": 1e9}, olay=olay)
+        k1, _, m1 = ka.taskin(A, Y, R, arazi="gedtm30", onizleme=False, **ay)
+        k2, _, m2 = ka.taskin(A, Y, R, arazi="gedtm30", esik_m=0.0, onizleme=False, **ay)
+        x1, x2 = (m.set_index("senaryo")["alan_ha"] for m in (m1, m2))
+        assert (x2 <= x1 + 1e-6).all() and x2["500doygun"] > 0.5 * x1["500doygun"]      # eşik yalnız daraltır, ana vadiyi kurutmaz
+        assert x1["olay_yan"] >= x1["olay"]
+        ka._stac_oku = eski
+        t_, s_ = ka.taskin_sinama(A, Y, R, **ay)
+        assert set(t_["duzen"]) == {"glo30", "glo30+eşik", "gedtm30", "gedtm30+eşik"} and len(t_) == 12
+        assert (t_["yakalanan"] <= t_["cok_hasarli"]).all()
+    finally:
+        ka._stac_oku, ka.GEDTM30_URL = eski, url
+    # çukur: dere kotunun altındaki kapalı çukura su, eşiği aşmadan girmez
+    z_ = np.full((9, 30), 105.0)
+    z_[4] = np.linspace(101, 100, 30)                    # dere
+    z_[1, 10:14] = 99.0                                  # çukur; dereyle arasında 105 m set
+    zf_ = ka._priority_flood(z_.astype("float64"))
+    acc_, hd_ = ka._akis(zf_, ka._d8(zf_, 30))
+    dr_ = np.zeros(z_.shape, bool)
+    dr_[4] = True
+    e_ = ka._esik_yuksekligi(z_, zf_, hd_, dr_, z_)
+    ok = np.isfinite(e_[1, 10:14])
+    assert (~ok | (e_[1, 10:14] > 3)).all(), e_[1, 10:14]
+
+
+def _bina_yasi():
+    H = 60
+    yy, xx = np.mgrid[0:H, 0:H]
+    mol = "ESRI:54009"
+    mx, my = gpd.GeoSeries([Point(cx, cy)], crs=utm).to_crs(mol).iloc[0].coords[0]
+    tr_ = from_origin(mx - 3000, my + 3000, 100, 100)
+    yol_ = {}
+    for ad, v in (("yas", np.where(xx < 30, 2, 5).astype("uint8")), ("yukseklik", np.full((H, H), 9.0, "float32"))):
+        yol_[ad] = f"{ka.VERI}/{A}/_{ad}.tif"
+        with rasterio.open(yol_[ad], "w", driver="GTiff", height=H, width=H, count=1, dtype=v.dtype, crs=mol, transform=tr_) as h:
+            h.write(v, 1)
+    eski = ka._stac_oku, ka._ghsl_bul
+    ka._stac_oku, ka._ghsl_bul = GERCEK_OKU, lambda onek, p: yol_["yas" if "age" in onek else "yukseklik"]
+    try:
+        b, t = ka.bina_yasi(A, Y, R, onizleme=False)
+        assert set(b["donem"].dropna()) == {2.0, 5.0} and abs(t["bina"].iloc[1] - t["bina"].iloc[4]) < 60
+        assert "yukseklik_hatasi" in b.attrs
+        c_ = b.geometry.centroid.to_crs(mol)
+        bekle = np.where(np.floor((c_.x - (mx - 3000)) / 100) < 30, 2, 5)
+        emin = np.abs(c_.x - mx) > 80                    # hücre sınırına yakın olanlar hariç (50 m ızgara)
+        assert (b["donem"].to_numpy()[emin] == bekle[emin]).all()
+        h1, o1 = ka.deprem_hasar(A, Y, R, Ss=0.868, onizleme=False)                 # yaşa bağlı
+        h2, o2 = ka.deprem_hasar(A, Y, R, Ss=0.868, yas=False, onizleme=False)
+        s1 = h1[h1["bina"] > 0]
+        bati = s1.centroid.x < cx - 600
+        assert s1.loc[bati, "agir_payi"].mean() > 1.5 * s1.loc[~bati & (s1.centroid.x > cx + 600), "agir_payi"].mean()
+        s2 = h2[h2["bina"] > 0]["agir_payi"]
+        assert s1["agir_payi"].max() / s1["agir_payi"].min() > s2.max() / s2.min()
+        for p in ka.YAS_PALET:
+            y_ = ka.yas_poster(A, Y, R, palet=p, onizleme=False)
+            assert "binalar" in open(y_ + ".svg", encoding="utf-8").read()
+    finally:
+        ka._stac_oku, ka._ghsl_bul = eski
+    # S3 listesi: sayfalı yanıt, küresel dosya karoya tercih edilir
+    class L:
+        def __init__(s, t): s.text = t
+        def raise_for_status(s): pass
+    sayfa = ["<R><Contents><Key>ghs-age/x/GHS_AGE_1980102020_GLOBE_R2025A_54009_100_V1_0_R5_C22.tif</Key><Size>10</Size></Contents>"
+             "<NextContinuationToken>abc</NextContinuationToken></R>",
+             "<R><Contents><Key>ghs-age/x/GHS_AGE_1980102020_GLOBE_R2025A_54009_100_V1_0.tif</Key><Size>999</Size></Contents>"
+             "<Contents><Key>ghs-age/x/GHS_AGE_1980102020_GLOBE_R2025A_54009_1000_V1_0.tif</Key><Size>99999</Size></Contents></R>"]
+    e_, requests.get = requests.get, lambda u, params=None, timeout=0: L(sayfa[1 if "continuation-token" in params else 0])
+    try:
+        assert ka._ghsl_bul("ghs-age/", ("GHS_AGE_1980102020", "_54009_100_")).endswith("_54009_100_V1_0.tif")
+    finally:
+        requests.get = e_
 
 
 def _yagis():

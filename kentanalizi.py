@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.33.0"
+SURUM = "0.34.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -3343,6 +3343,21 @@ def _hand(z0, zf, hedef, drenaj, taban=None):
     return np.clip(zr - dz, 0, None).reshape(z0.shape)
 
 
+def _esik_yuksekligi(z0, zf, hedef, drenaj, taban):
+    """Hücreden dereye inen akış yolundaki en yüksek kotun dereye göre yüksekliği: su bunu aşmadan hücreye giremez."""
+    zr, tb, dr_ = z0.ravel(), taban.ravel(), drenaj.ravel()
+    e = np.full(zr.size, np.nan)                         # dereye göre yol üzerindeki en yüksek nokta
+    d0 = np.full(zr.size, np.nan)
+    for i in np.argsort(np.nan_to_num(zf.ravel(), nan=1e18), kind="stable"):
+        h = hedef[i]
+        if dr_[i]:
+            e[i], d0[i] = 0.0, tb[i]
+        elif h >= 0 and np.isfinite(d0[h]):
+            d0[i] = d0[h]
+            e[i] = max(e[h], zr[i] - d0[i]) if np.isfinite(zr[i]) else e[h]
+    return e.reshape(z0.shape)
+
+
 def _drenaj_cizgi(drenaj, hedef, acc, tr, crs, res):
     from shapely.geometry import LineString, MultiLineString
     from shapely.ops import linemerge
@@ -4637,14 +4652,147 @@ def uygunluk_harita(hx):
     return m
 
 
+# ================================================================ BİNA YAŞI VE YÜKSEKLİĞİ (GHSL)
+# GHS-AGE R2025A: 100 m hücrede yapılı alanın yarısının tamamlandığı dönem (Uhl, Politis ve Pesaresi 2025, JRC141711).
+# GHS-BUILT-H R2023A (ANBH): 100 m hücrede ortalama net bina yüksekliği. Lisans CC BY 4.0. Hücre değeridir, tek binanın değeri değildir.
+GHSL_S3 = "https://jrc-ghsl.s3.eu-central-1.amazonaws.com"
+GHSL_YAS_ZIP = ("https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_AGE_GLOBE_R2025A/V1-0/"
+                "GHS_AGE_1980102020_GLOBE_R2025A_54009_100_V1_0.zip")
+GHSL_ATIF = "GHSL: GHS-AGE R2025A, GHS-BUILT-H R2023A (JRC, CC BY 4.0)"
+YAS_DONEM = {1: "1980 öncesi", 2: "1980–1990", 3: "1990–2000", 4: "2000–2010", 5: "2010–2020"}
+YAS_RENK = {1: "#5b1a18", 2: "#a63d2f", 3: "#dd8a4b", 4: "#e9cf8e", 5: "#6fa8a0"}
+YAS_NOT = ("Uydudan türetilmiş 100 m'lik baskın dönemdir; hücredeki tek tek binaların yaşı değildir. 1975'ten sonra yıkılıp yeniden "
+           "yapılanları ve 2020 sonrasını göstermez. JRC bu veri için doğruluk yüzdesi yayımlamamıştır.")
+
+
+def _ghsl_bul(onek, parcalar):
+    """GHSL açık S3 listesinden ada göre dosya bulur → /vsicurl adresi ya da None."""
+    import requests
+    devam, bulunan = None, []
+    for _ in range(40):
+        p = {"list-type": "2", "prefix": onek, "max-keys": "1000"}
+        if devam:
+            p["continuation-token"] = devam
+        r_ = requests.get(GHSL_S3 + "/", params=p, timeout=60)
+        r_.raise_for_status()
+        for k, b in _re.findall(r"<Key>([^<]+)</Key>.*?<Size>(\d+)</Size>", r_.text, _re.S):
+            if k.lower().endswith((".tif", ".tiff")) and all(q in k for q in parcalar):
+                bulunan.append((int(b), k))
+        m = _re.search(r"<NextContinuationToken>([^<]+)</NextContinuationToken>", r_.text)
+        if not m:
+            break
+        devam = m.group(1).replace("&amp;", "&")
+    return f"/vsicurl/{GHSL_S3}/{max(bulunan)[1]}" if bulunan else None      # en büyük dosya: küresel mozaik
+
+
+def _ghsl_yas_indir():
+    """S3 yolu bulunamazsa küresel arşivi geçici klasöre indirip açar (580 MB, oturumda bir kez)."""
+    import requests, tempfile, zipfile
+    kl = os.path.join(tempfile.gettempdir(), "ghs_age")
+    os.makedirs(kl, exist_ok=True)
+    var = [f for f in os.listdir(kl) if f.endswith(".tif")]
+    if not var:
+        print("İndiriliyor: GHS-AGE küresel arşivi (580 MB, bir kez)")
+        z_ = os.path.join(kl, "a.zip")
+        with requests.get(GHSL_YAS_ZIP, stream=True, timeout=300) as r_:
+            r_.raise_for_status()
+            with open(z_, "wb") as fh:
+                for p in r_.iter_content(1 << 20):
+                    fh.write(p)
+        with zipfile.ZipFile(z_) as a:
+            ad = next(n for n in a.namelist() if n.endswith(".tif"))
+            with a.open(ad) as src, open(os.path.join(kl, "yas.tif"), "wb") as fh:
+                import shutil as _sh
+                _sh.copyfileobj(src, fh, 1 << 22)
+        os.remove(z_)
+        var = ["yas.tif"]
+    return os.path.join(kl, var[0])
+
+
+def _ghsl(alan, yer, dist, tur):
+    """tur: 'yas' (1–5) ya da 'yukseklik' (m) → Katman, 50 m ızgara, önbellekli."""
+    yol = _vy(alan, dist, f"ghsl_{tur}", "tif")
+    if os.path.exists(yol):
+        a, tr, crs, _ = _raster_oku(yol)
+        return Katman(f"ghsl_{tur}", a, tr, crs, "dönem" if tur == "yas" else "m", GHSL_ATIF)
+    tr, shape, crs, _ = _izgara(yer, dist, 50)
+    if tur == "yas":
+        try:
+            href = _ghsl_bul("ghs-age/", ("GHS_AGE_1980102020", "_54009_100_"))
+        except Exception:
+            href = None
+        href = href or _ghsl_yas_indir()
+    else:
+        href = _ghsl_bul("ghs-built-h/", ("ANBH", "_54009_100_"))
+        if href is None:
+            raise RuntimeError("GHS-BUILT-H dosyası listede bulunamadı.")
+    print(f"İndiriliyor: GHSL {'bina yaşı' if tur == 'yas' else 'bina yüksekliği'} (100 m)")
+    a = _stac_oku(href, tr, shape, crs, "nearest")
+    a = np.where(np.isfinite(a) & (a > 0) & (a < (6 if tur == "yas" else 300)), a, np.nan).astype("float32")
+    _raster_yaz(yol, a, tr, crs, kaynak=GHSL_ATIF)
+    return Katman(f"ghsl_{tur}", a, tr, crs, "dönem" if tur == "yas" else "m", GHSL_ATIF)
+
+
+def bina_yasi(alan, yer, dist, onizleme=True):
+    """Bina yaşı ve yüksekliği (GHSL) → (binalar GeoDataFrame, dönem tablosu).
+
+    Sütunlar: donem (1–5), donem_ad, ghs_yukseklik. OSM'de katı yazılı binalarda iki yükseklik kaynağının hatası kıyaslanır.
+    """
+    b, _, crs = _binalar_m(alan, yer, dist)
+    if not len(b):
+        raise RuntimeError("Bina verisi yok.")
+    p = b.geometry.centroid
+    ys = _ghsl(alan, yer, dist, "yas")
+    b["donem"] = _ornekle(ys, p.x, p.y, "nearest")
+    b["donem_ad"] = b["donem"].map(YAS_DONEM)
+    try:
+        b["ghs_yukseklik"] = _ornekle(_ghsl(alan, yer, dist, "yukseklik"), p.x, p.y, "nearest")
+    except Exception as ex:
+        print(f"⚠ GHSL yükseklik alınamadı ({type(ex).__name__}).")
+        b["ghs_yukseklik"] = np.nan
+    alan_ = b.area
+    t = pd.DataFrame({"donem": list(YAS_DONEM.values()), "bina": [int((b["donem"] == k).sum()) for k in YAS_DONEM],
+                      "taban_alani_ha": [round(float(alan_[b["donem"] == k].sum()) / 1e4, 1) for k in YAS_DONEM]})
+    t["bina_%"] = (100 * t["bina"] / max(t["bina"].sum(), 1)).round(1)
+    bilinen = b["yukseklik_kaynak"].isin(["osm_kat", "osm_yukseklik"]) & b["ghs_yukseklik"].notna()
+    print(t.to_string(index=False))
+    print(f"Dönemi bilinmeyen: {int(b['donem'].isna().sum())} bina (hücrede yapılaşma görülmemiş)")
+    if bilinen.sum() >= 30:                              # hangi yükseklik kaynağı daha iyi? katı yazılı binalarda sınanır
+        gercek = b.loc[bilinen, "yukseklik_m"]
+        a_ = alan_[bilinen]
+        taban = np.select([a_ < 80, a_ < 250, a_ < 700, a_ < 2000], [3.0, 9.0, 15.0, 18.0], 12.0)
+        h1, h2 = np.abs(taban - gercek).mean(), np.abs(b.loc[bilinen, "ghs_yukseklik"] - gercek).mean()
+        print(f"Yükseklik sınaması ({int(bilinen.sum())} binada kat yazılı): taban alanından tahminin ortalama hatası {h1:.1f} m, GHSL'nin {h2:.1f} m")
+        b.attrs["yukseklik_hatasi"] = {"taban_alani": float(h1), "ghsl": float(h2)}
+    print("⚠", YAS_NOT)
+    kok = f"{alan}_{dist}_bina_yasi"
+    t.to_csv(f"{_ck(alan, 'tablo')}/{kok}.csv", index=False, encoding="utf-8-sig")
+    b[["donem", "donem_ad", "ghs_yukseklik", "yukseklik_m", "geometry"]].to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{kok}.geojson", driver="GeoJSON")
+    fig = Figure(figsize=(6.4, 5.4), facecolor="white")
+    ax = fig.add_axes([0.01, 0.02, 0.8, 0.96])
+    b.plot(ax=ax, color=b["donem"].map(YAS_RENK).fillna("#d5d5d5"), linewidth=0)
+    ax.set_axis_off()
+    from matplotlib.patches import Patch
+    fig.legend(handles=[Patch(color=YAS_RENK[k], label=v) for k, v in YAS_DONEM.items()] + [Patch(color="#d5d5d5", label="bilinmiyor")],
+               loc="center right", fontsize=8, frameon=False)
+    hedef = f"{_ck(alan, 'raster')}/{kok}.png"
+    fig.savefig(hedef, dpi=170)
+    if onizleme:
+        _onizle(hedef)
+    return b, t
+
+
 # ================================================================ DEPREM HASAR ÖN TAHMİNİ (makrosismik yöntem)
 # μD = 2,5·[1 + tanh((I + 6,25·V − 13,1)/2,3)]  Lagomarsino ve Giovinazzi (2006) Bull. Earthq. Eng. 4:415–443
 # Hasar dağılımı: [0, 5] üzerinde beta, t = 8 (Bernardini, Lagomarsino, Mannella ve diğ. 2008, 14WCEE 09-01-0156).
 # İvme → şiddet: Bilal ve Askan (2014, Türkiye) ile Wald ve diğ. (1999, Kaliforniya) aynı ivmede ~2 derece ayrılır;
 # 1999 ve 1992 kayıtlarında gözlem ikisinin arasındadır. Bu yüzden ikisi belirsizlik aralığının uçları olarak alınır.
 HASAR_V = {"deprem tasarımsız": (0.30, 1.02), "orta düzey": (0.14, 0.86), "yüksek düzey": (-0.02, 0.70)}    # betonarme çerçeve
-HASAR_NOT = ("Stok düzeyinde ön tahmindir; tek bina için hüküm vermez ve riskli yapı tespitinin yerine geçmez. Bina yaşı ve taşıyıcı "
-             "sistem verisi yoktur: bütün binalar betonarme çerçeve sayılır, tasarım düzeyi belirsizlik olarak taşınır. Kat sayısının "
+# Dönemden ortalama hasar görebilirlik (KABUL): 2000 öncesi deprem tasarımsız betonarme çerçeve (0,66), 2010 sonrası orta düzey (0,50),
+# arası ikisinin ortası. 1998 ve 2007 yönetmelikleri ile yapı denetiminin (2001 sonrası) uygulamaya geçişini kabaca yansıtır.
+HASAR_V_DONEM = {1: 0.66, 2: 0.66, 3: 0.66, 4: 0.58, 5: 0.50}
+HASAR_NOT = ("Stok düzeyinde ön tahmindir; tek bina için hüküm vermez ve riskli yapı tespitinin yerine geçmez. Taşıyıcı sistem "
+             "verisi yoktur: bütün binalar betonarme çerçeve sayılır; bina yaşı varsa 100 m'lik baskın dönemden gelir. Kat sayısının "
              "etkisi hesaba girmez. Düşük şiddette (V–VII) ağır hasarı az gösterdiği iki gözlemle bilinir (Bolu 1999, Batman 2023). DD-2, 475 yıllık yer hareketinin her yerde aynı anda olduğunu varsayar; tek bir deprem senaryosu değildir.")
 
 
@@ -4659,6 +4807,7 @@ def _hasar_dagilimi(I, V, V_sapma=0.12, Q=2.3):
     from scipy.stats import beta
     dug, ag = np.polynomial.hermite_e.hermegauss(7)
     I = np.atleast_1d(np.asarray(I, float))
+    V = np.broadcast_to(np.asarray(V, float), I.shape)
     top = np.zeros((len(I), 6))
     for x, w in zip(dug, ag / ag.sum()):
         m = np.clip(2.5 * (1 + np.tanh((I + 6.25 * (V + V_sapma * x) - 13.1) / Q)), 1e-3, 5 - 1e-3)
@@ -4668,12 +4817,13 @@ def _hasar_dagilimi(I, V, V_sapma=0.12, Q=2.3):
     return top
 
 
-def deprem_hasar(alan, yer, dist, Ss=None, stok=(0.50, 0.66), pga_g=None, boyut=250, onizleme=True):
+def deprem_hasar(alan, yer, dist, Ss=None, stok=None, pga_g=None, boyut=250, yas=True, onizleme=True):
     """Deprem hasar ön tahmini → (altıgenler, özet tablo). Sonuç %10–%90 aralığıyla verilir.
 
     Ss    : AFAD Deprem Tehlike Haritası'ndan DD-2 kısa periyot katsayısı (tdth.afad.gov.tr). Verilmezse vaka paketindeki kestirim.
     pga_g : Ss yerine tek yer ivmesi (g), ör. senaryo ya da kayıt; zemin büyütmesi içerdiği kabul edilir.
-    stok  : ortalama hasar görebilirlik aralığı; 0,50 orta düzey tasarım, 0,66 deprem tasarımsız betonarme çerçeve.
+    yas   : True ise bina dönemi (GHSL) hasar görebilirliği belirler; veri alınamazsa bütün stok için tek aralık kullanılır
+    stok  : ortalama hasar görebilirlik aralığını elle verir (yaşı devre dışı bırakır); 0,50 orta düzey tasarım, 0,66 deprem tasarımsız betonarme çerçeve.
     """
     kestirim = False
     if pga_g is None and Ss is None:
@@ -4688,6 +4838,15 @@ def deprem_hasar(alan, yer, dist, Ss=None, stok=(0.50, 0.66), pga_g=None, boyut=
     p = b.geometry.centroid
     vs = _ornekle(Katman("v", np.nan_to_num(v, nan=float(np.nanmedian(v))), tr, vcrs), p.x, p.y, "nearest")
     b["zemin"] = [_tbdy(x) for x in vs]
+    b["dn"] = 0
+    yas_var = False
+    if yas and stok is None:
+        try:
+            b["dn"] = np.nan_to_num(_ornekle(_ghsl(alan, yer, dist, "yas"), p.x, p.y, "nearest")).astype(int)
+            yas_var = bool((b["dn"] > 0).any())
+        except Exception as ex:
+            print(f"⚠ Bina yaşı alınamadı ({type(ex).__name__}); bütün stok için tek aralık kullanıldı.")
+    b["zemin"] = b["zemin"] + "|" + b["dn"].astype(str)
     b["kat"] = np.maximum((b["yukseklik_m"] / 3).round(), 1)
     b["hacim"] = b.area * b["kat"]
     hx = _hex_izgara(kare, boyut, crs).reset_index(drop=True)
@@ -4707,14 +4866,20 @@ def deprem_hasar(alan, yer, dist, Ss=None, stok=(0.50, 0.66), pga_g=None, boyut=
     siniflar = list(n.columns)
     N, pay = n.to_numpy(float), vol.div(vol.sum(axis=1).replace(0, np.nan), axis=0).fillna(0).to_numpy()
     nuf = hx["nufus"].fillna(0).to_numpy(float)
+    zem = [c.split("|")[0] for c in siniflar]
+    v0 = np.array([HASAR_V_DONEM.get(int(c.split("|")[1]), 0.58) for c in siniflar])
+    if stok is not None:
+        v0, kayma = np.full(len(siniflar), float(np.mean(stok))), np.linspace(-0.5, 0.5, 5) * (stok[1] - stok[0])
+    else:
+        kayma = np.linspace(-0.08, 0.08, 5)              # ortalama hasar görebilirliğin ortak belirsizliği
     ss_ = [None] if pga_g is not None else np.linspace(*Ss, 3) if np.ndim(Ss) else [float(Ss)]
     agir, orta, kisi, dag, pg = [], [], [], [], []
     for s_ in ss_:                                       # belirsizlikler bütün kentte ortaktır: her bileşim bir "olası gerçek"
-        ivme = np.array([pga_g if s_ is None else 0.4 * s_ * zemin_katsayilari(s_, None, z)[0] for z in siniflar], float)
+        ivme = np.array([pga_g if s_ is None else 0.4 * s_ * zemin_katsayilari(s_, None, z)[0] for z in zem], float)
         pg.append(ivme)
         for u in (0.1, 0.3, 0.5, 0.7, 0.9):
-            for vo in np.linspace(stok[0], stok[1], 5):
-                D = _hasar_dagilimi(_siddet(ivme, u), vo)
+            for kx in kayma:
+                D = _hasar_dagilimi(_siddet(ivme, u), v0 + kx)
                 a_ = D[:, 4:].sum(axis=1)
                 agir.append(N @ a_), orta.append(N @ D[:, 3]), kisi.append(nuf * (pay @ a_))
                 dag.append(N.sum(axis=0) @ D / N.sum())
@@ -4736,19 +4901,29 @@ def deprem_hasar(alan, yer, dist, Ss=None, stok=(0.50, 0.66), pga_g=None, boyut=
     oz.to_csv(f"{_ck(alan, 'tablo')}/{kok}.csv", index=False, encoding="utf-8-sig")
     hx.to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{kok}.geojson", driver="GeoJSON")
     iv = np.array(pg)
+    zi = {z: zem.index(z) for z in dict.fromkeys(zem)}
     print("Yer ivmesi (0,4·SDS): " + ", ".join(f"{z} {iv[:, i].min():.2f}" + (f"–{iv[:, i].max():.2f}" if len(iv) > 1 else "") + " g"
-                                               for i, z in enumerate(siniflar)))
+                                               for z, i in zi.items()))
     if kestirim:
         print("⚠ AFAD değeri girilmedi: Ss yayımlanmış tek bir SDS değerinden kestirildi "
               f"({Ss[0]:g}–{Ss[1]:g}). tdth.afad.gov.tr → DD-2 → Ss değerini Ss= ile verin.")
-    print(f"{int(N.sum())} bina · zemin payı: " + ", ".join(f"{z} %{100 * N[:, i].sum() / N.sum():.0f}" for i, z in enumerate(siniflar)))
+    print(f"{int(N.sum())} bina · zemin payı: " + ", ".join(
+        f"{z} %{100 * sum(N[:, i].sum() for i, q in enumerate(zem) if q == z) / N.sum():.0f}" for z in zi))
+    if yas_var:
+        dd = {k: sum(N[:, i].sum() for i, c in enumerate(siniflar) if c.endswith(f"|{k}")) / N.sum() for k in [0] + list(YAS_DONEM)}
+        print("Bina dönemi: " + ", ".join(f"{YAS_DONEM.get(k, 'bilinmiyor')} %{100 * v:.0f}" for k, v in dd.items() if v > 0))
     print(oz.to_string(index=False))
     if nuf.sum():
         t = kisi.sum(axis=1)
         print(f"Ağır hasarlı ve yıkık binalarda yaşayan: ortanca {np.median(t):.0f} kişi (%10–%90: {np.percentile(t, 10):.0f}–{np.percentile(t, 90):.0f}); barınma ihtiyacı ölçüsüdür, can kaybı değildir.")
-    il = hx.sort_values("agir_yikik", ascending=False).head(8)
-    print("\nEn çok ağır hasar beklenen hücreler (sıra, toplam sayıdan daha güvenilirdir):")
-    print(il[["hex_no", "bina", "agir_yikik", "agir_dusuk", "agir_yuksek", "ilk20_payi"]].round(2).to_string(index=False))
+    dolu = hx[hx["bina"] >= 20]
+    if len(dolu):
+        en, ek = dolu["agir_payi"].max(), max(dolu["agir_payi"].min(), 1e-9)
+        print(f"\nHücreler arasında ağır hasar payı en çok {en / ek:.1f} kat değişiyor" +
+              (": sıralama yeni bilgi taşımıyor, yalnız bina sayısını izliyor." if en / ek < 1.3 else "."))
+        il = dolu.sort_values(["agir_payi", "bina"], ascending=False).head(8)
+        print("Ağır hasar payı en yüksek hücreler (en az 20 bina):")
+        print(il.assign(pay_binde=1000 * il["agir_payi"])[["hex_no", "bina", "pay_binde", "agir_yikik", "agir_dusuk", "agir_yuksek"]].round(1).to_string(index=False))
     print("⚠", HASAR_NOT)
     fig = Figure(figsize=(6.2, 5.2), facecolor="white")
     ax = fig.add_axes([0.01, 0.02, 0.82, 0.96])
@@ -4957,6 +5132,33 @@ def _havza_kirp(z, x0, y0, res, kutu, drenaj_km2):
             max((cc.min() - p_) * k, 0), min((cc.max() + 1 + p_) * k, z.shape[1]))
 
 
+GEDTM30_URL = "https://s3.opengeohub.org/global/dtm/v1.2/gedtm_rf_m_30m_s_20060101_20151231_go_epsg.4326.3855_v1.2.tif"
+GEDTM30_ATIF = "GEDTM30 v1.2, Ho ve diğ. (2025), OpenGeoHub (CC BY 4.0)"
+
+
+def arazi_modeli(alan, yer, dist):
+    """Binası ve ağacı ayıklanmış arazi modeli (GEDTM30, 30 m) → (z, transform, crs); dem() ile aynı ızgarada."""
+    z0, tr, crs = dem(alan, yer, dist)
+    yol = _vy(alan, dist, "gedtm30", "tif")
+    if os.path.exists(yol):
+        a, t2, c2, _ = _raster_oku(yol)
+        if a.shape == z0.shape:
+            return a, t2, c2
+    print("İndiriliyor: arazi modeli (GEDTM30, binasız)")
+    a = _stac_oku("/vsicurl/" + GEDTM30_URL if GEDTM30_URL.startswith("http") else GEDTM30_URL, tr, z0.shape, crs, "bilinear")
+    a[(a < -5000) | (a > 90000)] = np.nan
+    ok = np.isfinite(a) & np.isfinite(z0)
+    if ok.mean() < 0.5:
+        raise RuntimeError("GEDTM30 bu alanda okunamadı.")
+    if np.nanmedian(a[ok] / np.maximum(z0[ok], 1)) > 5:  # dosya desimetre tutuyorsa metreye çevir (GLO-30 ile karşılaştırılır)
+        a = a / 10
+    fark = float(np.nanmedian(a[ok] - z0[ok]))
+    if abs(fark) > 15:
+        raise RuntimeError(f"GEDTM30 ile GLO-30 arasında {fark:.0f} m fark var; veri kullanılmadı.")
+    _raster_yaz(yol, a.astype("float32"), tr, crs, kaynak=GEDTM30_ATIF)
+    return a.astype("float32"), tr, crs
+
+
 def _bina_ayikla(z, kentsel):
     """Yüzey modelinden bina kabarıklığını ayıklar: kentsel hücrelerde 210 m'lik gri açma, kenarlarda yumuşak geçiş."""
     from scipy.ndimage import grey_opening, gaussian_filter
@@ -4969,7 +5171,7 @@ def _bina_ayikla(z, kentsel):
 
 
 def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning_kent=0.10, ana_kol_km2=50.0, kanal=None, olay=None, drenaj_km2=1.0,
-           havza_dist=30000, yak_m=5.0, onizleme=True):
+           havza_dist=30000, yak_m=5.0, arazi="glo30", esik_m=None, onizleme=True):
     """Dere taşkın ön hesabı → (derinlik Katman'ları sözlüğü, kol tablosu GeoDataFrame, maruziyet tablosu).
 
     T            : tekerrür süreleri (yıl); her biri normal ve doygun ön nemle hesaplanır
@@ -4979,6 +5181,8 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
                    yan derelerin su toplama sınırlarını aşıp taşkın düzlüğüne yayılabilir
     kanal        : {"kapasite": m³/s, "havza_km2": bu havzadan büyük kollarda düşülür}; verilmezse vaka paketinden
     olay         : gözlenmiş taşkın {"debi", "havza_km2", ...}; hesap onunla kıyaslanır; verilmezse vaka paketinden
+    arazi        : "glo30" (yüzey modeli, bina kabarıklığı burada ayıklanır) | "gedtm30" (binasız arazi modeli)
+    esik_m       : verilirse su, çukura ancak yolu üzerindeki en yüksek kotu (− esik_m tolerans) aşınca girer
     havza_dist   : havza aranan yarıçap (m); kesilen havzalar işaretlenir ve hesaba katılmaz
     """
     from rasterio.transform import from_origin
@@ -4988,7 +5192,14 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
     yg = yagis_tekerrur(alan, yer, vk.get("yagis_kayit"))
     kare, crs = _kare_m(yer, dist)
     havza_dist = max(havza_dist, dist)
+    if arazi not in ("glo30", "gedtm30"):
+        raise ValueError("arazi: 'glo30' ya da 'gedtm30'")
     z, x0, y0, res = _dem_kare(alan, yer, havza_dist)
+    if arazi == "gedtm30":
+        zg, gtr, _ = arazi_modeli(alan, yer, havza_dist)
+        sc, sr = int(round((x0 - gtr.c) / res)), int(round((gtr.f - y0) / res))
+        zg = zg[sr:sr + z.shape[0], sc:sc + z.shape[1]]
+        z = np.where(np.isfinite(zg), zg, z)
     r0, r1, c0, c1 = _havza_kirp(z, x0, y0, res, kare.bounds, drenaj_km2)
     kesik_kenar = np.array([r0 == 0, r1 >= z.shape[0] - 3, c0 == 0, c1 >= z.shape[1] - 3])
     z = z[r0:r1, c0:c1].astype("float64")
@@ -5035,7 +5246,7 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
                 uzy[h], bas[h] = u, bas[i]
     from scipy.ndimage import median_filter
     kentsel = (sinif == 50).reshape(z.shape)
-    zt = _bina_ayikla(z, kentsel)
+    zt = _bina_ayikla(z, kentsel) if arazi == "glo30" else z.copy()
     A_km2 = acc * res * res / 1e6
     taban = zt.copy()
     if kanal:                                            # kapasitesi ayrıca düşülen kanalın çukuru derinliğe bir daha sayılmaz
@@ -5059,7 +5270,20 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
     zr, kr = zt.ravel(), kentsel.ravel()
     sen = [(t, nem) for t in T for nem in ("normal", "doygun")]
     satir, geo, ana_h = [], [], {}                       # ana_h: ana kol hücresi → senaryo derinlikleri
-    adlar = sen + (["olay", "olay_tikali"] if olay else [])
+    adlar = sen + (["olay", "olay_tikali", "olay_yan"] if olay else [])
+    olay_kat = None
+    if olay:                                             # olayın yağışı: ana derede gözlenen debiyi verecek katsayı geri hesaplanır
+        aday = np.nonzero(ic & (A_km2.ravel() >= 0.5 * olay["havza_km2"]) & (kn == 0))[0]
+        if len(aday):
+            o = aday[np.argmax(af[aday])]
+            A_, L_ = af[o] * res * res / 1e6, max(uzy[o], res)
+            S_ = max((bas[o] - zr[o]) / L_, 1e-3)
+            hedef_q = olay["debi"] * (A_ / olay["havza_km2"]) ** 0.6
+            lo, hi = 0.05, 20.0
+            for _ in range(50):
+                olay_kat = math.sqrt(lo * hi)
+                q_ = _tepe_debi(A_, L_, S_, _cn3(cnt[o] / af[o]), lambda T_, s_: olay_kat * yg["P"](500, s_), 500)[0]
+                lo, hi = (olay_kat, hi) if q_ < hedef_q else (lo, olay_kat)
     derin = {q: np.zeros(z.size) for q in adlar}
     from shapely.geometry import LineString
     seviye = ([ana_kol_km2] if (A_km2[ic.reshape(z.shape)] >= ana_kol_km2).any() and ana_kol_km2 > drenaj_km2 else []) + [drenaj_km2]
@@ -5068,6 +5292,7 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
         drenaj = A_km2 >= esik
         kol, cikis, kuz = _kollar(drenaj, hedef, acc, res)
         hr = _hand(zt, zf, hedef, drenaj, taban).ravel()
+        er = _esik_yuksekligi(zt, zf, hedef, drenaj, taban).ravel() - esik_m if esik_m is not None else None
         ait = kol.copy()                                 # her hücrenin boşaldığı kol
         for i in np.argsort(np.nan_to_num(zf.ravel(), nan=1e18), kind="stable"):
             if ait[i] < 0 and hedef[i] >= 0:
@@ -5123,8 +5348,11 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
             st["tc_saat"] = round(Tc, 2)
             if olay and A >= 0.5 * olay["havza_km2"] and not kesik and (yalniz_ana or o not in ana_h):
                 q_ = olay["debi"] * (A / olay["havza_km2"]) ** 0.6
-                for ad_, d_ in (("olay", dus), ("olay_tikali", 0.0)):
+                for ad_, d_ in (("olay", dus), ("olay_tikali", 0.0), ("olay_yan", dus)):
                     su_h[ad_][k] = float(np.interp(max(q_ - d_, 0), Qe, hs))
+            elif olay_kat and not yalniz_ana and not kesik and o not in ana_h:
+                q_ = _tepe_debi(A, L, S, _cn3(CN), lambda T_, s_: olay_kat * yg["P"](500, s_), 500)[0]
+                su_h["olay_yan"][k] = float(np.interp(max(q_ - dus, 0), Qe, hs))
             if yalniz_ana:
                 continue
             kh = np.nonzero(kol == k)[0]
@@ -5135,7 +5363,9 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
                 satir.append(st)
                 geo.append(LineString(np.c_[X[kh], Y[kh]]))
         for q in adlar:
-            derin[q] = np.maximum(derin[q], np.nan_to_num(np.clip(su_h[q][ait] - hr, 0, None)) * (su_h[q][ait] > 0))
+            su_ = su_h[q][ait]
+            girer = su_ > 0 if er is None else (su_ > 0) & (su_ > np.nan_to_num(er, nan=1e9))
+            derin[q] = np.maximum(derin[q], np.nan_to_num(np.clip(su_ - hr, 0, None)) * girer)
     kt = gpd.GeoDataFrame(satir, geometry=geo, crs=crs)
     if len(kt):
         kt = kt[kt.intersects(kare)].sort_values("havza_km2", ascending=False).reset_index(drop=True)
@@ -5183,6 +5413,10 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
     print(f"Yağış: {yg['kaynak']}" + (f" ({yg['yil']} yıl, ölçek ×{yg['olcek']:.2f})" if yg["yil"] else ""))
     print("  24 saat: " + ", ".join(f"{t} yıl {yg['P'](t, 24):.0f} mm" for t in T) + " | 1 saat: " +
           ", ".join(f"{t} yıl {yg['P'](t, 1):.0f} mm" for t in T))
+    print(f"Yükseklik: {'GLO-30, kentte bina kabarıklığı ayıklanmış' if arazi == 'glo30' else 'GEDTM30 (binasız)'}" +
+          (f" · çukurlara eşik denetimi ({esik_m:g} m tolerans)" if esik_m is not None else ""))
+    if olay_kat:
+        print(f"Olay: yan dereler için yağış, 500 yıllık yağışın {olay_kat:.2f} katı (ana derede {olay['debi']:g} m³/s'yi veren değer; yağışın havzada eşit düştüğü kabulü)")
     print(f"Arazi: {cn_kaynak}, zemin grubu {zemin_grubu} | Manning n = {manning:g}, kentte {manning_kent:g}'e kadar" +
           (f" | kanal kapasitesi {kanal['kapasite']:g} m³/s düşüldü (havza ≥ {kanal['havza_km2']:g} km²)" if kanal else ""))
     if len(kt):
@@ -5210,7 +5444,7 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
     return kat, kt, mt
 
 
-def taskin_kiyas(alan, yer, dist, kat, senaryo=("olay", "olay_tikali"), esik_m=0.1):
+def taskin_kiyas(alan, yer, dist, kat, senaryo=("olay", "olay_tikali", "olay_yan"), esik_m=0.1, sessiz=False):
     """Taşkın hesabını mahalle bazındaki resmî hasar kaydıyla kıyaslar → tablo (vaka paketinde kayıt varsa).
 
     Ölçüt sayı eşitliği değildir (su altında kalan her bina hasarlı sayılmaz, bugünkü bina stoku farklıdır):
@@ -5247,15 +5481,66 @@ def taskin_kiyas(alan, yer, dist, kat, senaryo=("olay", "olay_tikali"), esik_m=0
         su = _ornekle(kat[s_], p.x, p.y, "nearest") >= esik_m
         t[s_] = [int((su & i).sum()) for i in ic]
     t = t[t["alan_ici"] >= 0.5].sort_values("resmi_hasarli", ascending=False).reset_index(drop=True)
-    print(f"{mh['ad']} ({mh['kaynak']}): {len(t)} mahalle kıyaslandı")
-    print(t.to_string(index=False))
+    cok, az = t["resmi_hasarli"] >= 20, t["resmi_hasarli"] <= 5
+
+    def rho(x, y):
+        return float(spearmanr(x, y).statistic) if len(x) > 3 and y.nunique() > 1 and x.nunique() > 1 else np.nan
+    ol = []
     for s_ in senaryo:
-        cok = t["resmi_hasarli"] >= 20
-        r_ = spearmanr(t["resmi_hasarli"], t[s_]).statistic if len(t) > 3 and t[s_].nunique() > 1 else np.nan
-        print(f"  {s_}: hasarı 20 ve üstü olan {int(cok.sum())} mahallenin {int((t.loc[cok, s_] > 0).sum())}'inde su var · sıra uyumu ρ = {r_:.2f} · "
-              f"su altındaki bina {t[s_].sum()}, resmî hasarlı {t['resmi_hasarli'].sum()}")
+        # hacim sapması: |log oran| ortancası; yalnız çok hasarlı mahalleler, +5 küçük sayı yumuşatması
+        sap = float(np.median(np.abs(np.log((t.loc[cok, s_] + 5) / (t.loc[cok, "resmi_hasarli"] + 5))))) if cok.any() else np.nan
+        ol.append({"senaryo": s_, "yakalanan": int((t.loc[cok, s_] >= 5).sum()), "cok_hasarli": int(cok.sum()),
+                   "yanlis_alarm": int((t.loc[az, s_] >= 5).sum()), "az_hasarli": int(az.sum()),
+                   "rho_hepsi": round(rho(t["resmi_hasarli"], t[s_]), 2), "rho_cok_hasarli": round(rho(t.loc[cok, "resmi_hasarli"], t.loc[cok, s_]), 2),
+                   "tipik_sapma_kat": round(float(np.exp(sap)), 2), "bina": int(t[s_].sum()), "resmi": int(t["resmi_hasarli"].sum())})
+    t.attrs["olcut"] = pd.DataFrame(ol)
+    if not sessiz:
+        print(f"{mh['ad']} ({mh['kaynak']}): {len(t)} mahalle kıyaslandı")
+        print(t.to_string(index=False))
+        print(t.attrs["olcut"].to_string(index=False))
+        print("  yakalanan: en az 20 hasarlı mahallelerden en az 5 binası su altında çıkanlar · yanlış alarm: en çok 5 hasarlı olup su çıkanlar · "
+              "rho_cok_hasarli: yalnız çok hasarlı mahalleler arasında sıra uyumu (daha zorlu ölçüt)")
+        print("  Sınır: tek olay, az sayıda mahalle; kayıt ağır ve orta hasarlı yapıyı sayar, su giren her binayı değil. "
+              "Sokak düzeyinde doğruluk göstermez.")
     t.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_taskin_kiyas.csv", index=False, encoding="utf-8-sig")
     return t
+
+
+def taskin_sinama(alan, yer, dist, **ayar):
+    """Taşkın hesabını iki yükseklik modeli ve eşik denetimiyle çalıştırıp resmî hasar kaydına göre kıyaslar → ölçüt tablosu.
+
+    Hiçbir ayar kayda göre değiştirilmez; dört düzen önceden bellidir. Az sayıda mahalleyle yapılan seçim kesin kanıt değildir.
+    """
+    satir, sonuc = [], {}
+    for ar in ("glo30", "gedtm30"):
+        for es in (None, 0.25):
+            ad = f"{ar}{'+eşik' if es is not None else ''}"
+            try:
+                with _ctx.redirect_stdout(_io.StringIO()):
+                    kat, kt, mt = taskin(alan, yer, dist, arazi=ar, esik_m=es, onizleme=False, **ayar)
+                    k = taskin_kiyas(alan, yer, dist, kat, sessiz=True)
+            except Exception as ex:
+                print(f"{ad}: yapılamadı ({type(ex).__name__}: {str(ex)[:120]})")
+                continue
+            if k is None:
+                print("Mahalle hasar kaydı yok; sınama yapılamaz.")
+                return None, {}
+            sonuc[ad] = (kat, kt, mt, k)
+            for _, q in k.attrs["olcut"].iterrows():
+                satir.append({"duzen": ad, **q.to_dict(), "alan_ha": float(mt.set_index("senaryo").loc[q["senaryo"], "alan_ha"])})
+    t = pd.DataFrame(satir)
+    print(t.to_string(index=False))
+    if sonuc:
+        ilk = next(iter(sonuc.values()))[3][["mahalle", "resmi_hasarli"]].copy()
+        for ad, v in sonuc.items():
+            ilk[ad] = ilk["mahalle"].map(v[3].set_index("mahalle")["olay_yan"])
+        print("\nMahalle bazında su altındaki bina (olay_yan):")
+        print(ilk.to_string(index=False))
+    t.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_taskin_sinama.csv", index=False, encoding="utf-8-sig")
+    # raster dosyaları varsayılan düzende kalsın
+    with _ctx.redirect_stdout(_io.StringIO()):
+        taskin(alan, yer, dist, onizleme=False, **ayar)
+    return t, sonuc
 
 
 SU_RAMPA = ["#bfe3ea", "#6db7cf", "#2f7fb0", "#1d4f8c", "#12275a"]
@@ -5283,7 +5568,7 @@ def taskin_harita(kat, kollar=None):
                                  show=al == "Açık gri").add_to(m)
         rgba = cm(np.clip(a / 3.0, 0, 1))
         rgba[..., 3] = np.where(a >= 0.1, 0.8, 0)
-        baslik = {"olay": "gözlenmiş taşkın debisi", "olay_tikali": "gözlenmiş debi, kanal tıkalı"}.get(ad) or _re.sub(r"(\d+)(\w+)", r"\1 yıllık, \2 zemin", ad)
+        baslik = {"olay": "gözlenmiş taşkın debisi", "olay_tikali": "gözlenmiş debi, kanal tıkalı", "olay_yan": "gözlenmiş olay, yan derelerle"}.get(ad) or _re.sub(r"(\d+)(\w+)", r"\1 yıllık, \2 zemin", ad)
         folium.raster_layers.ImageOverlay(rgba, bounds=[[y0, x0], [y1, x1]], name=baslik, mercator_project=True,
                                           show=ad == list(kat)[min(3, len(kat) - 1)]).add_to(m)
     if kollar is not None and len(kollar):
@@ -7418,6 +7703,27 @@ def sondaj_poster(alan, yer, dist, oneri, palet="kiremit", format="ig", halka_m=
     ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_sondaj_{palet}_{format}"
     _kaydet(fig, ad, p["zemin"], onizleme)
     print(f"Sondaj posteri: {ad}.svg | .pdf | .png")
+    return ad
+
+
+YAS_PALET = {
+    "tortu": {"zemin": "#1c1512", "yol": "#2a201b", "bina": "#3b2e27", "atif": "#a08c7c",
+              "donem": {1: "#f4e3c1", 2: "#eab765", 3: "#d9772f", 4: "#a93a24", 5: "#5c1f2b"}},
+    "deniz": {"zemin": "#eef0ea", "yol": "#dfe3dc", "bina": "#cfd5cf", "atif": "#5c6b6b",
+              "donem": {1: "#0b2b3c", 2: "#17566b", 3: "#2f8f8b", 4: "#86c19c", 5: "#e6b84a"}}}
+
+
+def yas_poster(alan, yer, dist, palet="tortu", format="ig", onizleme=True):
+    """Bina yaşı posteri: kentin büyüme katmanları, her bina döneminin renginde (yazısız)."""
+    p = YAS_PALET[palet]
+    fig, ax, _p, crs, olcek = _tuval(yer, dist, format, p["zemin"])
+    b, yol, _su = _gorsel_katmanlar(alan, yer, dist, crs)
+    dn = np.nan_to_num(_ornekle(_ghsl(alan, yer, dist, "yas"), b.geometry.centroid.x, b.geometry.centroid.y, "nearest"))
+    _kent_ciz(ax, b, yol, p, olcek, [p["donem"].get(int(k), p["bina"]) for k in dn])
+    _atif_yaz(fig, ATIF + " · GHSL (JRC)", p["atif"], olcek)
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_yas_{palet}_{format}"
+    _kaydet(fig, ad, p["zemin"], onizleme)
+    print(f"Bina yaşı posteri: {ad}.svg | .pdf | .png")
     return ad
 
 

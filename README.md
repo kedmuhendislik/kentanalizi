@@ -133,6 +133,8 @@ ka.harita(ALAN, YER, R)
 | `deprem_hasar(alan, yer, dist, Ss)` | **Deprem hasar ön tahmini**: hücre bazında beklenen orta/ağır hasar, %10–%90 aralığı ve sıra kararlılığı; stok düzeyinde |
 | `taskin(alan, yer, dist)` / `taskin_harita(kat, kollar)` | **Dere taşkın ön hesabı**: tüm havzadan 100/500 yıllık debi, su derinliği, etkilenen bina ve nüfus; MGM tablosu (`<alan>_yagis_idf.csv`) eklenebilir |
 | `taskin_kiyas(alan, yer, dist, kat)` | Taşkını mahalle bazında resmî hasar kaydıyla sınar |
+| `taskin_sinama(alan, yer, dist)` | İki arazi modeli ve çukur eşiğiyle dört düzeni resmî hasar kaydına göre kıyaslar |
+| `bina_yasi(alan, yer, dist)`, `yas_poster` | Yapım dönemi ve yükseklik (GHSL, 100 m): tablo, harita, yazısız poster |
 | `vaka_verisi_yukle(alan, yer)` | Yayımlanmış sondaj ve laboratuvar verisini klasöre yazar (Batman: 8 kuyu) |
 | `taskin_poster`, `sondaj_poster`, `konum_haritasi` | Yazısız posterler: su derinliği, sondaj halkaları, posterin konumu |
 | `sondaj_onerisi(alan, yer, dist, n=10)` / `sondaj_onerisi_harita(t, hx)` | **Sondaj yeri önerisi**: yer, derinlik, deney ve kararlılık; KML ve GeoJSON |

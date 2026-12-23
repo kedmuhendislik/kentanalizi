@@ -1,5 +1,17 @@
 # Sürümler
 
+## 0.34.0 — binasız arazi modeli, yan dereler, bina yaşı
+- `taskin(..., arazi="gedtm30")`: binası ve ağacı ayıklanmış 30 m arazi modeli (GEDTM30). `esik_m`: su, çukura ancak yolu üzerindeki
+  en yüksek kotu aşınca girer. Varsayılan değişmedi (`glo30`, eşiksiz); seçim gerçek sonuç görüldükten sonra yapılacak.
+- `taskin_sinama`: iki arazi modeli × eşikli/eşiksiz dört düzeni resmî hasar kaydıyla kıyaslar. Dört düzenden en iyisini az sayıda
+  mahalleyle seçmek bir tür ayarlamadır; bağımsız doğrulama sayılmaz.
+- Yeni senaryo `olay_yan`: gözlenmiş olay yan derelerle birlikte. Olayın yağışı, ana deredeki debiden geri hesaplanır (yağış havzada eşit kabul edilir).
+- `taskin_kiyas` ölçütleri genişledi: yakalanan, yanlış alarm, çok hasarlılar arasında sıra uyumu, tipik sapma.
+- `bina_yasi`, `yas_poster`: GHSL'den 100 m'lik baskın yapım dönemi ve bina yüksekliği; kentin büyüme katmanları.
+- `deprem_hasar`: hasar görebilirlik bina dönemine göre değişir (kabul değerleri); hücreler bina sayısına göre değil ağır hasar payına göre
+  sıralanır ve fark küçükse sıralamanın bilgi taşımadığı yazılır.
+- GEDTM30 ve GHSL okuma yolu yapay dosyalarla sınandı; gerçek sunucuyla ilk sınama Colab'da yapılacak.
+
 ## 0.33.0 — Batman'ın gerçek verisi
 - `vaka_verisi_yukle`: Gülsever (2024) tezindeki 8 kuyunun SPT ve laboratuvar sonuçları tek komutla `sondaj.csv` ve `lab.csv` olur.
 - `taskin_kiyas`: taşkın hesabı artık 2006 selinin mahalle bazındaki resmî hasar kaydıyla (22 mahalle, 1.239 yapı) sınanır.
