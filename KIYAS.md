@@ -142,6 +142,9 @@ Yenişehir, Bayındır, Çalıtepe) ölçüm ZC iken tahminin ZD kalması.
 | Lagomarsino ve Giovinazzi (2006); arXiv 1901.04335 Denk. 1 ve Tablo 1 | hakemli yöntem | **kabul** | μD bağıntısı, betonarme V aralıkları; kat sayısı düzeltmesi doğrulanamadığı için kullanılmadı |
 | Bilal ve Askan (2014) BSSA 104 / Wald ve diğ. (1999) | hakemli | **kabul (aralık uçları)** | aynı ivmede ~2 derece ayrılıyor; gözlem arada |
 | Bilal (2013) ODTÜ YL tezi — 1999 betonarme hasar matrisleri | tez, gözlem | **kıyas** | Kocaeli, Sakarya makul; Bolu'da yöntem ağır hasarı düşük veriyor (bilinen sınır) |
+| Gülsever (2024) YL tezi, Dicle Üniv. — İluh Deresi | tez, belediye etüdü | **kabul (çekinceli)** | 10 kuyu, 15 SPT, 28 numune; SPT ≤ 6,5 m. Tablo 3.9'da N60 16,5 "ZC" yazılmış (doğrusu ZD); 20 m'lik kuyudan üst 30 m sınıfı çıkmaz; yeraltı suyu için iki çelişen ifade |
+| Aynı tez, Tablo 3.1 — 2006 seli resmî hasar | resmî kayıt | **ana kıyas** | 1.075 ağır + 164 orta hasarlı yapı, 22 mahalle; HEC-RAS'ın 4.000 bina sonucundan daha güçlü ölçüt |
+| Demirel, Demirhan ve Erçetin (2026) OKÜ FBE Derg. 9(2):696–724 | hakemli makale | **kıyas** | 6 Şubat 2023: şiddet ~V, 3.521 bina incelendi, 164 ağır + 5 yıkık; inceleme başvuruya bağlı, örneklem değil |
 
 Ek doğrulamalar (web): Planetary Computer varlık adları ve ölçek katsayıları (Landsat lwir11: 0,00341802 / 149,0 K;
 yansıma 0,0000275 / −0,2), Landsat QA_PIXEL bitleri (USGS), Sentinel-2 işlem temeli 04.00 ofseti (−1000, ESA),

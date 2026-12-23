@@ -132,6 +132,8 @@ ka.harita(ALAN, YER, R)
 | `uygunluk(alan, yer, dist)` / `uygunluk_harita(hx)` | **Yerleşime uygunluk ön sınıflaması** (UA/ÖA/AJE/UOA): gerekçe, madde ve gereken veri; onaylı etüt ve DSİ sınırı eklenebilir |
 | `deprem_hasar(alan, yer, dist, Ss)` | **Deprem hasar ön tahmini**: hücre bazında beklenen orta/ağır hasar, %10–%90 aralığı ve sıra kararlılığı; stok düzeyinde |
 | `taskin(alan, yer, dist)` / `taskin_harita(kat, kollar)` | **Dere taşkın ön hesabı**: tüm havzadan 100/500 yıllık debi, su derinliği, etkilenen bina ve nüfus; MGM tablosu (`<alan>_yagis_idf.csv`) eklenebilir |
+| `taskin_kiyas(alan, yer, dist, kat)` | Taşkını mahalle bazında resmî hasar kaydıyla sınar |
+| `vaka_verisi_yukle(alan, yer)` | Yayımlanmış sondaj ve laboratuvar verisini klasöre yazar (Batman: 8 kuyu) |
 | `taskin_poster`, `sondaj_poster`, `konum_haritasi` | Yazısız posterler: su derinliği, sondaj halkaları, posterin konumu |
 | `sondaj_onerisi(alan, yer, dist, n=10)` / `sondaj_onerisi_harita(t, hx)` | **Sondaj yeri önerisi**: yer, derinlik, deney ve kararlılık; KML ve GeoJSON |
 | `sentez(alan, yer, dist)` | Zemin–su–topoğrafya–kent–fay–güneş birleşimi: ÖA/UOA ön etiketleri, tehlike × maruziyet matrisi, **kentsel rehber kararları** (R1–R7) |

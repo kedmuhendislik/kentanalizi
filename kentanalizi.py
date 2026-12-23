@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.32.0"
+SURUM = "0.33.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -2800,6 +2800,32 @@ def _konum_tamamla(t, sistem=None):
 # ---------------------------------------------------------------- vaka paketleri
 # Kodda şehre özgü sabit tutulmaz. Bir şehre ait yayımlanmış ölçümler ve bölgesel parametreler bir pakette
 # durur; çalışma alanının merkezi paketin sınırındaysa kullanılır. Yeni şehir = yeni paket (kod değişmez).
+# Gülsever (2024) YL tezi, Dicle Üniv., Tablo 3.7, 3.9, 3.12 (Batman Belediyesi zemin etüdü, Ocak–Şubat 2022; İluh Deresi boyu).
+# Koordinat: ITRF96 / 3° DOM 42 (EPSG:5258). Kaynakta "SK-9" iki kez yazılı; sıradan ve şekilden ilki SK-8 kabul edildi.
+# SPT yalnız 3,5–6,5 m'de var (kuyular 20 m); SK-5 ve SK-8'de SPT verilmemiş. Kuyularda yeraltı suyuna rastlanmamış, ama aynı tezin
+# jeoloji bölümü suyun yüzeye çok yakın olduğunu yazıyor: çelişki nedeniyle yass_m boş bırakıldı.
+KUYU_GULSEVER = {"SK-1": (423995.34, 4193037.94), "SK-2": (424000.57, 4193049.52), "SK-3": (423786.14, 4193086.17),
+                 "SK-4": (423772.88, 4193091.68), "SK-5": (423564.17, 4193253.52), "SK-6": (423559.30, 4193240.41),
+                 "SK-7": (423109.32, 4193540.73), "SK-8": (423102.97, 4193529.61), "SK-9": (422613.43, 4193962.31),
+                 "SK-10": (422605.07, 4193950.10)}
+# kuyu, derinlik, N30, CR, USCS, No.200 geçen %, PI
+SPT_GULSEVER = [("SK-1", 3.5, 19, .75, "CL", 85.98, 13.3), ("SK-1", 5.0, 21, .85, "CL", 98.27, 13.6), ("SK-1", 6.5, 56, .95, "CL", 95.67, 15.6),
+                ("SK-2", 4.0, 26, .85, "GM", 35.37, None), ("SK-3", 3.5, 20, .75, "CL", 58.06, 19.3), ("SK-3", 5.0, 15, .85, "CL", 76.06, 16.3),
+                ("SK-3", 6.5, 50, .95, "CL", None, None), ("SK-4", 3.5, 23, .75, "CL", 95.55, 16.0), ("SK-4", 5.0, 5, .85, "CL", 96.06, 15.0),
+                ("SK-6", 3.5, 18, .75, "CL", 96.80, 13.5), ("SK-6", 5.0, 11, .85, "CL", 87.37, 15.6), ("SK-7", 4.0, 13, .85, "GM", 36.21, None),
+                ("SK-7", 6.5, 9, .95, "CL", 98.72, 14.6), ("SK-9", 4.5, 13, .85, "CL", 52.35, 14.3), ("SK-10", 4.5, 13, .85, "GM", 23.65, None)]
+# kuyu, derinlik, su içeriği, LL, PL, PI, No.200 geçen %  (kıvam limiti olan numuneler)
+LAB_GULSEVER = [("SK-1", 3.0, 23.29, 36.8, 21.1, 15.7, 81.84), ("SK-1", 5.0, 21.25, 35.9, 22.3, 13.6, 98.27), ("SK-1", 6.0, 20.13, 38.5, 22.3, 16.3, 96.83),
+                ("SK-2", 3.0, 17.24, 36.8, 20.6, 16.3, 95.54), ("SK-3", 3.0, 23.82, 34.5, 21.2, 13.3, 51.91), ("SK-3", 5.0, 21.74, 37.5, 21.3, 16.3, 76.06),
+                ("SK-4", 3.0, 19.15, 36.2, 21.2, 15.0, 79.46), ("SK-4", 5.0, 22.56, 37.5, 22.5, 15.0, 96.06), ("SK-6", 5.0, 23.91, 36.9, 21.3, 15.6, 87.37),
+                ("SK-7", 3.0, 21.04, 35.7, 21.9, 13.8, 94.26), ("SK-7", 5.5, 28.80, 36.9, 21.6, 15.3, 97.80), ("SK-9", 5.5, 20.95, 37.5, 23.2, 14.3, 64.29),
+                ("SK-10", 3.0, 22.94, 38.8, 23.6, 15.2, 97.57)]
+# 2006 seli, resmî hasarlı yapı sayıları (Bayındırlık İl Müd.; Gülsever 2024, Tablo 3.1): (ağır, orta), konut + sundurma + iş yeri
+HASAR_2006 = {"19 Mayıs": (225, 29), "Akyürek": (80, 12), "Bayındır": (5, 0), "Beşevler": (12, 8), "Çamlıca": (8, 0), "Çamlıtepe": (4, 0),
+              "Çarşı": (36, 1), "Çay": (25, 5), "Hilal": (1, 0), "Huzur": (25, 0), "Hürriyet": (59, 3), "İluh": (112, 7), "Karşıyaka": (209, 29),
+              "Kısmet": (46, 1), "Kültür": (0, 2), "Petrol": (25, 6), "Petrolkent": (77, 50), "Pınarbaşı": (0, 1), "Seyitler": (1, 0),
+              "Şirinevler": (0, 1), "Yavuzselim": (1, 0), "Yeşiltepe": (124, 9)}
+
 VAKALAR = {
     "batman": {
         "ad": "Batman kent merkezi",
@@ -2816,6 +2842,8 @@ VAKALAR = {
         "kanal": {"kapasite": 151.0, "havza_km2": 150.0, "ad": "İluh Deresi kanalı (proje debisi 151 m³/s; dergipark 70302, BLBIP 2001)"},
         "taskin_olay": {"ad": "İluh Deresi, 31 Ekim–1 Kasım 2006", "debi": 450.0, "havza_km2": 316.0, "alan_ha": 150,
                         "bina": 4000, "nufus": 40000, "kaynak": "NWSA 4A (2010), İluh Deresi taşkın riski; HEC-RAS sonucu"},
+        "sondaj": {"kuyu": KUYU_GULSEVER, "spt": SPT_GULSEVER, "lab": LAB_GULSEVER, "epsg": 5258, "kaynak": "Gülsever (2024) YL tezi, Dicle Üniv."},
+        "mahalle_hasar": {"ad": "2006 seli, resmî hasar kaydı", "veri": HASAR_2006, "kaynak": "Gülsever (2024), Tablo 3.1"},
         "kaynaklar": ["Can (2021) ve Şekho (2023) YL tezleri — MASW Vs30",
                       "E. Alpaslan (2025) YL tezi — sıvılaşma kıyas vakası",
                       "Tutuş, Akgül ve Alpaslan (2021) — şişme",
@@ -2833,6 +2861,33 @@ def vaka(yer):
         if x0 <= lon <= x1 and y0 <= lat <= y1:
             return {"kod": ad, **p}
     return None
+
+
+def vaka_verisi_yukle(alan, yer):
+    """Vaka paketindeki yayımlanmış sondaj ve laboratuvar verisini veri/<alan>/ klasörüne yazar; var olan dosyaya dokunmaz."""
+    from pyproj import Transformer
+    s_ = (vaka(yer) or {}).get("sondaj")
+    if not s_:
+        print("Bu konum için yayımlanmış sondaj verisi paketi yok.")
+        return []
+    don = Transformer.from_crs(s_["epsg"], 4326, always_xy=True)
+    kn = {k: don.transform(*v) for k, v in s_["kuyu"].items()}
+    spt = pd.DataFrame([{"kuyu": k, "enlem": round(kn[k][1], 6), "boylam": round(kn[k][0], 6), "derinlik_m": z, "N": n, "zemin": u, "yass_m": None,
+                         "CE": 1.1, "CB": 1.0, "CS": 1.0, "CR": cr, "IDI": f, "PI": pi} for k, z, n, cr, u, f, pi in s_["spt"]])
+    lab = pd.DataFrame(s_["lab"], columns=["kuyu", "derinlik_m", "w", "LL", "PL", "PI", "gecen200"])
+    os.makedirs(f"{VERI}/{alan}", exist_ok=True)
+    yazilan = []
+    for ad, t in (("sondaj", spt), ("lab", lab)):
+        yol = f"{VERI}/{alan}/{alan}_{ad}.csv"
+        if os.path.exists(yol):
+            print(f"{alan}_{ad}.csv zaten var; dokunulmadı.")
+        else:
+            t.to_csv(yol, index=False, encoding="utf-8-sig")
+            yazilan.append(yol)
+    if yazilan:
+        print(f"Yazıldı: {', '.join(os.path.basename(y) for y in yazilan)} · {spt['kuyu'].nunique()} kuyuda {len(spt)} SPT, {len(lab)} kıvam limiti · {s_['kaynak']}")
+        print("⚠ SPT yalnız 3,5–6,5 m derinliktedir; üst 30 m ortalamasına dayanan zemin sınıfı bu veriyle kesinleşmez. Yeraltı suyu derinliği kaynakta çelişkili, boş bırakıldı.")
+    return yazilan
 
 
 # ---------------------------------------------------------------- ortak ızgara ve raster yardımcıları
@@ -4590,7 +4645,7 @@ def uygunluk_harita(hx):
 HASAR_V = {"deprem tasarımsız": (0.30, 1.02), "orta düzey": (0.14, 0.86), "yüksek düzey": (-0.02, 0.70)}    # betonarme çerçeve
 HASAR_NOT = ("Stok düzeyinde ön tahmindir; tek bina için hüküm vermez ve riskli yapı tespitinin yerine geçmez. Bina yaşı ve taşıyıcı "
              "sistem verisi yoktur: bütün binalar betonarme çerçeve sayılır, tasarım düzeyi belirsizlik olarak taşınır. Kat sayısının "
-             "etkisi hesaba girmez. DD-2, 475 yıllık yer hareketinin her yerde aynı anda olduğunu varsayar; tek bir deprem senaryosu değildir.")
+             "etkisi hesaba girmez. Düşük şiddette (V–VII) ağır hasarı az gösterdiği iki gözlemle bilinir (Bolu 1999, Batman 2023). DD-2, 475 yıllık yer hareketinin her yerde aynı anda olduğunu varsayar; tek bir deprem senaryosu değildir.")
 
 
 def _siddet(pga_g, u):
@@ -5153,6 +5208,54 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
         except Exception:
             pass
     return kat, kt, mt
+
+
+def taskin_kiyas(alan, yer, dist, kat, senaryo=("olay", "olay_tikali"), esik_m=0.1):
+    """Taşkın hesabını mahalle bazındaki resmî hasar kaydıyla kıyaslar → tablo (vaka paketinde kayıt varsa).
+
+    Ölçüt sayı eşitliği değildir (su altında kalan her bina hasarlı sayılmaz, bugünkü bina stoku farklıdır):
+    hasarlı mahalleler yakalanıyor mu ve sıralama benzer mi?
+    """
+    from scipy.stats import spearmanr
+    mh = (vaka(yer) or {}).get("mahalle_hasar")
+    if not mh:
+        print("Bu konum için mahalle bazında hasar kaydı yok.")
+        return None
+    yol = f"{VERI}/{alan}/{alan}_mahalle.geojson"
+    if os.path.exists(yol):
+        g = gpd.read_file(yol)
+    else:
+        sat = []
+        for ad in mh["veri"]:
+            geo, tur = _mahalle_alani(ad, vaka(yer)["sehir"])
+            if tur == "sınır":
+                sat.append({"mahalle": ad, "geometry": geo})
+        if not sat:
+            raise RuntimeError("Mahalle sınırları alınamadı; sonra yeniden deneyin.")
+        g = gpd.GeoDataFrame(sat, crs=4326)
+        os.makedirs(os.path.dirname(yol), exist_ok=True)
+        g.to_file(yol, driver="GeoJSON")
+    kare, crs = _kare_m(yer, dist)
+    g = g.to_crs(crs)
+    g["alan_ici"] = g.intersection(kare).area / g.area
+    b, _, _ = _binalar_m(alan, yer, dist)
+    p = b.geometry.centroid
+    t = pd.DataFrame({"mahalle": g["mahalle"], "resmi_hasarli": [sum(mh["veri"][m]) for m in g["mahalle"]], "alan_ici": g["alan_ici"].round(2).to_numpy()})
+    ic = [p.within(q).to_numpy() for q in g.geometry]
+    t["bina"] = [int(i.sum()) for i in ic]
+    for s_ in senaryo:
+        su = _ornekle(kat[s_], p.x, p.y, "nearest") >= esik_m
+        t[s_] = [int((su & i).sum()) for i in ic]
+    t = t[t["alan_ici"] >= 0.5].sort_values("resmi_hasarli", ascending=False).reset_index(drop=True)
+    print(f"{mh['ad']} ({mh['kaynak']}): {len(t)} mahalle kıyaslandı")
+    print(t.to_string(index=False))
+    for s_ in senaryo:
+        cok = t["resmi_hasarli"] >= 20
+        r_ = spearmanr(t["resmi_hasarli"], t[s_]).statistic if len(t) > 3 and t[s_].nunique() > 1 else np.nan
+        print(f"  {s_}: hasarı 20 ve üstü olan {int(cok.sum())} mahallenin {int((t.loc[cok, s_] > 0).sum())}'inde su var · sıra uyumu ρ = {r_:.2f} · "
+              f"su altındaki bina {t[s_].sum()}, resmî hasarlı {t['resmi_hasarli'].sum()}")
+    t.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_taskin_kiyas.csv", index=False, encoding="utf-8-sig")
+    return t
 
 
 SU_RAMPA = ["#bfe3ea", "#6db7cf", "#2f7fb0", "#1d4f8c", "#12275a"]

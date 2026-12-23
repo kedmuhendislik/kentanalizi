@@ -1,5 +1,10 @@
 # Sürümler
 
+## 0.33.0 — Batman'ın gerçek verisi
+- `vaka_verisi_yukle`: Gülsever (2024) tezindeki 8 kuyunun SPT ve laboratuvar sonuçları tek komutla `sondaj.csv` ve `lab.csv` olur.
+- `taskin_kiyas`: taşkın hesabı artık 2006 selinin mahalle bazındaki resmî hasar kaydıyla (22 mahalle, 1.239 yapı) sınanır.
+- Deprem: Batman 2023 gözlemi (şiddet V, 169 ağır hasarlı/yıkık) kıyasa eklendi; yöntem düşük şiddette hasarı az gösteriyor.
+
 ## 0.32.0 — taşkın derinliği düzeltmesi
 Gerçek Batman çalıştırması 2006 kıyasını tutturamadı (alan 0,75; bina 0,14; nüfus 0,13). Debi ve dere yeri doğruydu, yayılım dardı.
 - Ana dereler (havza ≥ 50 km²) yan derelerden bağımsız hesaplanır; suyu yan dere sınırlarını aşabilir.

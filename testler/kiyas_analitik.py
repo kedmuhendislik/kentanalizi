@@ -268,5 +268,10 @@ for ad_, (I_, o3, o4) in goz.items():
 kontrol("1999 Kocaeli ve Sakarya: ağır hasar payı ±20 puan içinde", all(abs(fark[k_][1]) < 0.20 for k_ in ("Kocaeli IX", "Sakarya X")))
 kontrol("BİLİNEN SINIR: Bolu (şiddet VII) hasarını yöntem düşük verir", fark["Bolu VII"][1] < -0.15)
 
+# 18) Batman, 6 Şubat 2023: şiddet ~V; ~44.000 binadan 3.521'i başvuruyla incelendi, 169'u ağır hasarlı/yıkık (Demirel ve diğ. 2026)
+q5 = 100 * ka._hasar_dagilimi([5.0], 0.66)[0, 4:].sum()
+print(f"    Batman 2023: ağır ve üstü hesap %{q5:.3f} / gözlem en az %{100 * 169 / 44000:.2f}")
+kontrol("BİLİNEN SINIR: şiddet V'te ağır hasar gözlemden düşük çıkar", q5 < 100 * 169 / 44000)
+
 print(f"\n{sum(sonuc)}/{len(sonuc)} analitik kontrol başarılı")
 sys.exit(0 if all(sonuc) else 1)

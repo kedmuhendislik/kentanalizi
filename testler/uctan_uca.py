@@ -353,6 +353,7 @@ ADIMLAR += [
     ("sondaj_onerisi", lambda: _sondaj_onerisi()),
     ("taskin", lambda: _taskin()),
     ("yagis", lambda: _yagis()),
+    ("vaka_verisi", lambda: _vaka_verisi()),
     ("deprem_hasar", lambda: _deprem_hasar()),
     ("taskin_sondaj_konum_poster", lambda: _yeni_posterler()),
     ("kesit", lambda: ka.kesit(A, Y, R, aci=0, onizleme=False)),
@@ -593,6 +594,30 @@ def _deprem_hasar():
         raise AssertionError("Ss olmadan çalışmamalı")
     except ValueError as ex:
         assert "Ss" in str(ex)
+
+
+def _vaka_verisi():
+    assert sum(a for a, _ in ka.HASAR_2006.values()) == 971 + 34 + 70 and sum(o for _, o in ka.HASAR_2006.values()) == 159 + 4 + 1
+    y = ka.vaka_verisi_yukle("vv", Y)
+    assert len(y) == 2 and ka.vaka_verisi_yukle("vv", Y) == []      # ikinci kez dokunmaz
+    k = ka.sondaj("vv", grafik=False)
+    assert len(k) == 8 and k["enlem"].between(37.86, 37.88).all() and k["boylam"].between(41.11, 41.14).all()
+    n = k.attrs["deneyler"].set_index(["kuyu", "derinlik_m"])["N60"]
+    assert abs(n["SK-1", 5.0] - 19.635) < 0.06 and abs(n["SK-4", 5.0] - 4.675) < 0.06    # tezdeki N60
+    for su in (3.0, 21.0):                                # su 3 m'de de olsa sıvılaşma çıkmaz
+        _, q = ka.sivilasma("vv", SDS=0.485, yass_m=su, grafik=False)
+        assert (q["LPI"] == 0).all()
+    assert len(ka.sisme(f"{ka.VERI}/vv/vv_lab.csv")) == 13
+    # mahalle kıyası: yapay sınırlar
+    adlar = ["19 Mayıs", "Karşıyaka", "Çay", "Hilal", "Petrol"]
+    g = gpd.GeoDataFrame({"mahalle": adlar}, geometry=[Point(cx + 500 * i - 1000, cy + 350 - 80 * i).buffer(230) for i in range(5)], crs=utm).to_crs(4326)
+    g.to_file(f"{ka.VERI}/{A}/{A}_mahalle.geojson", driver="GeoJSON")
+    dz = np.zeros((100, 100), "float32")
+    dz[35:42] = 1.0
+    kt_ = ka.Katman("t", dz, from_origin(cx - 1500, cy + 1500, 30, 30), utm)
+    r = ka.taskin_kiyas(A, Y, R, {"olay": kt_, "olay_tikali": kt_})
+    assert len(r) == 5 and r["resmi_hasarli"].iloc[0] == 254 and (r["olay"] <= r["bina"]).all() and r["olay"].sum() > 0
+    assert ka.taskin_kiyas(A, (39.9, 32.8), R, {}) is None
 
 
 def _yagis():
