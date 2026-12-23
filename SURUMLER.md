@@ -1,5 +1,11 @@
 # Sürümler
 
+## 0.31.0 — deprem hasar ön tahmini
+- `deprem_hasar(alan, yer, dist, Ss=…)`: zemin sınıfına göre yer ivmesi (TBDY), ivmeden şiddet, şiddetten stok hasar dağılımı.
+  Sonuç 25–75 varsayım bileşiminin %10–%90 aralığıyla verilir; hücre sırasının kararlılığı ayrıca yazılır. Tek bina hükmü yoktur.
+- Yağış arşivi yanıt vermezse yeniden denenir; olmazsa istasyon rekoruyla, açık uyarıyla devam edilir.
+- 1999 gözlemleriyle kıyas testte: Kocaeli ve Sakarya makul, Bolu düşük kalıyor (bilinen sınır).
+
 ## 0.30.0 — dere taşkın hesabı, sondaj önerisi düzeltmesi, yeni posterler
 - `sondaj_onerisi`: taşkın ve fay uzaklığı ağırlıktan çıktı (sondaj bu soruları çözmez); yerine sıvılaşma, zemin, şev ve çökme
   soruları. Noktaların %30'u (`homojen`) en boş kalan bölgelere ayrılır; `amac` sütunu risk/temsil ayrımını gösterir.

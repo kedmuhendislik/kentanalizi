@@ -252,5 +252,21 @@ kontrol("Sentetik anahtar eğrisi = üçgen kesitte Manning (h ≥ 5 m, %1)", np
 kontrol("Aynı eğri h = 2–3 m'de %25 içinde (30 m ızgara sınırı)", np.all(np.abs(or_[:2] - 1) < 0.25))
 kontrol("Alansal azaltma: noktada 1, alanla azalır", abs(ka._alansal(0, 4) - 1) < 1e-12 and ka._alansal(300, 4) < ka._alansal(50, 4) < 1)
 
+# 17) Deprem hasarı: bağıntılar, dağılım ve gözlenmiş 1999 hasarı (Bilal 2013, ODTÜ tezi; betonarme, %)
+kontrol("Şiddet: 0,2 g'de Bilal–Askan ve Wald elle hesapla aynı", abs(ka._siddet(0.2, 1) - (0.132 + 3.884 * np.log10(196.133))) < 1e-9
+        and abs(ka._siddet(0.2, 0) - (3.66 * np.log10(196.133) - 1.66)) < 1e-9)
+dd = ka._hasar_dagilimi([5, 7, 9, 11], 0.66)
+kontrol("Hasar payları toplamı 1, şiddetle ağırlaşır", np.allclose(dd.sum(axis=1), 1) and np.all(np.diff(dd @ np.arange(6)) > 0))
+ort = float((ka._hasar_dagilimi([9.0], 0.66, V_sapma=0.0) @ np.arange(6))[0])
+kontrol("Dağılımın ortalaması μD'yi verir", abs(ort - 2.5 * (1 + np.tanh((9 + 6.25 * 0.66 - 13.1) / 2.3))) < 0.03, f"{ort:.2f}")
+goz = {"Kocaeli IX": (9, 0.54, 0.25), "Sakarya X": (10, 0.66, 0.41), "Bolu VII": (7, 0.63, 0.27)}      # orta+, ağır+
+fark = {}
+for ad_, (I_, o3, o4) in goz.items():
+    q3, q4 = (float(ka._hasar_dagilimi([float(I_)], 0.66)[0, k_:].sum()) for k_ in (3, 4))
+    fark[ad_] = (q3 - o3, q4 - o4)
+    print(f"    {ad_}: orta ve üstü hesap %{100 * q3:.0f} / gözlem %{100 * o3:.0f} · ağır ve üstü hesap %{100 * q4:.0f} / gözlem %{100 * o4:.0f}")
+kontrol("1999 Kocaeli ve Sakarya: ağır hasar payı ±20 puan içinde", all(abs(fark[k_][1]) < 0.20 for k_ in ("Kocaeli IX", "Sakarya X")))
+kontrol("BİLİNEN SINIR: Bolu (şiddet VII) hasarını yöntem düşük verir", fark["Bolu VII"][1] < -0.15)
+
 print(f"\n{sum(sonuc)}/{len(sonuc)} analitik kontrol başarılı")
 sys.exit(0 if all(sonuc) else 1)

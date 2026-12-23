@@ -139,6 +139,9 @@ Yenişehir, Bayındır, Çalıtepe) ölçüm ZC iken tahminin ZD kalması.
 | NWSA 4A (2010), İluh Deresi taşkın riski (dergipark 112003) | hakemli makale, HEC-RAS | **kıyas vakası** | havza 316 km², 2006 debisi ≈ 450 m³/s, 150 ha, > 4.000 bina, > 40.000 kişi; `VAKALAR["batman"]["taskin_olay"]` |
 | dergipark 70302 — İluh kanalı proje debisi 151 m³/s | hakemli makale | **kabul (tek kaynak)** | kanal kapasitesi olarak düşülür; tekerrürü yayında yok |
 | MGM "Maksimum Yağışlar" eşik tablosu; Batman günlük rekoru 69,5 mm (1952–2025) | resmî | **kabul** | yağışın süreye dağıtımı; ERA5 ölçeği |
+| Lagomarsino ve Giovinazzi (2006); arXiv 1901.04335 Denk. 1 ve Tablo 1 | hakemli yöntem | **kabul** | μD bağıntısı, betonarme V aralıkları; kat sayısı düzeltmesi doğrulanamadığı için kullanılmadı |
+| Bilal ve Askan (2014) BSSA 104 / Wald ve diğ. (1999) | hakemli | **kabul (aralık uçları)** | aynı ivmede ~2 derece ayrılıyor; gözlem arada |
+| Bilal (2013) ODTÜ YL tezi — 1999 betonarme hasar matrisleri | tez, gözlem | **kıyas** | Kocaeli, Sakarya makul; Bolu'da yöntem ağır hasarı düşük veriyor (bilinen sınır) |
 
 Ek doğrulamalar (web): Planetary Computer varlık adları ve ölçek katsayıları (Landsat lwir11: 0,00341802 / 149,0 K;
 yansıma 0,0000275 / −0,2), Landsat QA_PIXEL bitleri (USGS), Sentinel-2 işlem temeli 04.00 ofseti (−1000, ESA),

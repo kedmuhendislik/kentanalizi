@@ -353,6 +353,7 @@ ADIMLAR += [
     ("sondaj_onerisi", lambda: _sondaj_onerisi()),
     ("taskin", lambda: _taskin()),
     ("yagis", lambda: _yagis()),
+    ("deprem_hasar", lambda: _deprem_hasar()),
     ("taskin_sondaj_konum_poster", lambda: _yeni_posterler()),
     ("kesit", lambda: ka.kesit(A, Y, R, aci=0, onizleme=False)),
     ("levha_A2", lambda: _levha()),
@@ -564,6 +565,23 @@ def _taskin():
     assert (hx["t_taskin"] <= 2).all()
 
 
+def _deprem_hasar():
+    hx, oz = ka.deprem_hasar(A, Y, R, Ss=0.868, onizleme=False)
+    b, _, _ = ka._binalar_m(A, Y, R)
+    assert abs(oz["ortanca_bina"].sum() - hx["bina"].sum()) <= 0.15 * len(b) and 0 < hx["bina"].sum() <= len(b)
+    assert (oz["dusuk_%10"] <= oz["ortanca_bina"]).all() and (oz["ortanca_bina"] <= oz["yuksek_%90"]).all()
+    assert (hx["agir_yikik"] <= hx["bina"] + 1e-9).all() and hx["ilk20_payi"].between(0, 1).all()
+    h2, o2 = ka.deprem_hasar(A, Y, R, Ss=0.3, onizleme=False)
+    assert h2["agir_yikik"].sum() < hx["agir_yikik"].sum()
+    ka.deprem_hasar(A, Y, R, onizleme=False)             # Batman vaka kestirimi
+    ka.deprem_hasar(A, Y, R, pga_g=0.3, onizleme=False)
+    try:
+        ka.deprem_hasar("x", (39.9, 32.8), R)
+        raise AssertionError("Ss olmadan çalışmamalı")
+    except ValueError as ex:
+        assert "Ss" in str(ex)
+
+
 def _yagis():
     d_ = f"{ka.VERI}/yag/yag"
     os.makedirs(os.path.dirname(d_), exist_ok=True)
@@ -583,6 +601,21 @@ def _yagis():
     if 0.7 < m["olcek"] < 3:
         assert abs(m["P"](1 / (1 - 0.5 ** (1 / 74)), 24) / ka.GUNLUK_24S - 80) < 0.1
     assert m["P"](100, 1) < m["P"](100, 6) < m["P"](100, 24) < m["P"](500, 24)
+    # sunucu yanıt vermezse: rekorla yedek hesap; rekor yoksa anlaşılır hata
+    def coken(*a, **k): raise ConnectionError("deneme")
+    eski, requests.get, uyku = requests.get, coken, __import__("time").sleep
+    __import__("time").sleep = lambda s_: None
+    try:
+        y_ = ka.yagis_tekerrur("yag2", Y, {"mm": 69.5, "ilk": 1952, "son": 2025})
+        assert "varsayım" in y_["kaynak"] and abs(y_["P"](1 / (1 - 0.5 ** (1 / 74)), 24) / ka.GUNLUK_24S - 69.5) < 0.1
+        assert not os.path.exists(f"{ka.VERI}/yag2/yag2_yagis_era5.csv")
+        try:
+            ka.yagis_tekerrur("yag2", Y)
+            raise AssertionError("hata beklenirdi")
+        except RuntimeError as ex:
+            assert "yagis_yillik.csv" in str(ex)
+    finally:
+        requests.get, __import__("time").sleep = eski, uyku
     # MGM tablosu verilirse aynen geri üretir
     from scipy.stats import norm
     T = [2, 5, 10, 25, 50, 100]

@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.30.0"
+SURUM = "0.31.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -2810,6 +2810,8 @@ VAKALAR = {
         "yeraltisuyu_not": ("Kent merkezinde yeraltı suyu sınırlı hacimli, mevsimsel askıda kum akiferlerinde "
                             "görülebilir; Aralık–Nisan beslenir, yazın çekilir (Eren 2019, Tılmerç). Batman Çayı "
                             "alüvyonunda YASS 9–10 m, Lahti formasyonu alanlarında 25–30 m (Aydın 2019, DSİ verisine dayalı)."),
+        # AFAD değeri girilene kadar: yayımlanmış tek nokta SDS = 0,485 (E. Alpaslan 2025); zemin sınıfı ZC ya da ZD kabulüyle Ss
+        "Ss_kestirim": (0.313, 0.373),
         "yagis_kayit": {"mm": 69.5, "ilk": 1952, "son": 2025, "kaynak": "MGM Batman, günlük en yüksek yağış (20.11.2023)"},
         "kanal": {"kapasite": 151.0, "havza_km2": 150.0, "ad": "İluh Deresi kanalı (proje debisi 151 m³/s; dergipark 70302, BLBIP 2001)"},
         "taskin_olay": {"ad": "İluh Deresi, 31 Ekim–1 Kasım 2006", "debi": 450.0, "havza_km2": 316.0, "alan_ha": 150,
@@ -4579,6 +4581,131 @@ def uygunluk_harita(hx):
     return m
 
 
+# ================================================================ DEPREM HASAR ÖN TAHMİNİ (makrosismik yöntem)
+# μD = 2,5·[1 + tanh((I + 6,25·V − 13,1)/2,3)]  Lagomarsino ve Giovinazzi (2006) Bull. Earthq. Eng. 4:415–443
+# Hasar dağılımı: [0, 5] üzerinde beta, t = 8 (Bernardini, Lagomarsino, Mannella ve diğ. 2008, 14WCEE 09-01-0156).
+# İvme → şiddet: Bilal ve Askan (2014, Türkiye) ile Wald ve diğ. (1999, Kaliforniya) aynı ivmede ~2 derece ayrılır;
+# 1999 ve 1992 kayıtlarında gözlem ikisinin arasındadır. Bu yüzden ikisi belirsizlik aralığının uçları olarak alınır.
+HASAR_V = {"deprem tasarımsız": (0.30, 1.02), "orta düzey": (0.14, 0.86), "yüksek düzey": (-0.02, 0.70)}    # betonarme çerçeve
+HASAR_NOT = ("Stok düzeyinde ön tahmindir; tek bina için hüküm vermez ve riskli yapı tespitinin yerine geçmez. Bina yaşı ve taşıyıcı "
+             "sistem verisi yoktur: bütün binalar betonarme çerçeve sayılır, tasarım düzeyi belirsizlik olarak taşınır. Kat sayısının "
+             "etkisi hesaba girmez. DD-2, 475 yıllık yer hareketinin her yerde aynı anda olduğunu varsayar; tek bir deprem senaryosu değildir.")
+
+
+def _siddet(pga_g, u):
+    """PGA (g) → şiddet; u = 0 Wald ve diğ. (1999), u = 1 Bilal ve Askan (2014)."""
+    x = np.log10(np.maximum(np.asarray(pga_g, float) * 980.665, 1e-3))
+    return np.clip((1 - u) * (3.66 * x - 1.66) + u * (0.132 + 3.884 * x), 1, 12)
+
+
+def _hasar_dagilimi(I, V, V_sapma=0.12, Q=2.3):
+    """Stok hasar dağılımı → (..., 6) D0–D5 payları. V: stok ortalaması; V_sapma: binadan binaya değişim."""
+    from scipy.stats import beta
+    dug, ag = np.polynomial.hermite_e.hermegauss(7)
+    I = np.atleast_1d(np.asarray(I, float))
+    top = np.zeros((len(I), 6))
+    for x, w in zip(dug, ag / ag.sum()):
+        m = np.clip(2.5 * (1 + np.tanh((I + 6.25 * (V + V_sapma * x) - 13.1) / Q)), 1e-3, 5 - 1e-3)
+        r_ = 8 * m / 5
+        c = np.stack([np.zeros_like(m)] + [beta.cdf((k + 0.5) / 5, r_, 8 - r_) for k in range(5)] + [np.ones_like(m)])
+        top += w * np.diff(c, axis=0).T
+    return top
+
+
+def deprem_hasar(alan, yer, dist, Ss=None, stok=(0.50, 0.66), pga_g=None, boyut=250, onizleme=True):
+    """Deprem hasar ön tahmini → (altıgenler, özet tablo). Sonuç %10–%90 aralığıyla verilir.
+
+    Ss    : AFAD Deprem Tehlike Haritası'ndan DD-2 kısa periyot katsayısı (tdth.afad.gov.tr). Verilmezse vaka paketindeki kestirim.
+    pga_g : Ss yerine tek yer ivmesi (g), ör. senaryo ya da kayıt; zemin büyütmesi içerdiği kabul edilir.
+    stok  : ortalama hasar görebilirlik aralığı; 0,50 orta düzey tasarım, 0,66 deprem tasarımsız betonarme çerçeve.
+    """
+    kestirim = False
+    if pga_g is None and Ss is None:
+        a = (vaka(yer) or {}).get("Ss_kestirim")
+        if not a:
+            raise ValueError("Ss gerekir: tdth.afad.gov.tr → DD-2 → Ss. Örnek: ka.deprem_hasar(alan, yer, dist, Ss=0.34)")
+        Ss, kestirim = a, True
+    b, kare, crs = _binalar_m(alan, yer, dist)
+    if not len(b):
+        raise RuntimeError("Bina verisi yok.")
+    v, tr, vcrs, _ = _vs30_raster(alan, yer, dist)
+    p = b.geometry.centroid
+    vs = _ornekle(Katman("v", np.nan_to_num(v, nan=float(np.nanmedian(v))), tr, vcrs), p.x, p.y, "nearest")
+    b["zemin"] = [_tbdy(x) for x in vs]
+    b["kat"] = np.maximum((b["yukseklik_m"] / 3).round(), 1)
+    b["hacim"] = b.area * b["kat"]
+    hx = _hex_izgara(kare, boyut, crs).reset_index(drop=True)
+    j = gpd.sjoin(gpd.GeoDataFrame(b[["zemin", "kat", "hacim"]], geometry=p, crs=crs), hx[["hex_no", "geometry"]], predicate="within")
+    n = j.pivot_table(index="hex_no", columns="zemin", values="kat", aggfunc="size", fill_value=0)
+    n = n.reindex(hx["hex_no"], fill_value=0)
+    vol = j.pivot_table(index="hex_no", columns="zemin", values="hacim", aggfunc="sum", fill_value=0).reindex(hx["hex_no"], fill_value=0)
+    try:
+        import rasterio
+        na, ntr, _ = nufus(alan, yer, dist)
+        with rasterio.open(_vy(alan, dist, "nufus", "tif")) as d_:
+            ncrs = d_.crs
+        q = _raster_noktalar(np.where(na > 0, na, np.nan), ntr, ncrs, "kisi").to_crs(crs)
+        hx["nufus"] = hx["hex_no"].map(gpd.sjoin(q, hx[["hex_no", "geometry"]], predicate="within").groupby("hex_no")["kisi"].sum()).fillna(0)
+    except Exception:
+        hx["nufus"] = np.nan
+    siniflar = list(n.columns)
+    N, pay = n.to_numpy(float), vol.div(vol.sum(axis=1).replace(0, np.nan), axis=0).fillna(0).to_numpy()
+    nuf = hx["nufus"].fillna(0).to_numpy(float)
+    ss_ = [None] if pga_g is not None else np.linspace(*Ss, 3) if np.ndim(Ss) else [float(Ss)]
+    agir, orta, kisi, dag, pg = [], [], [], [], []
+    for s_ in ss_:                                       # belirsizlikler bütün kentte ortaktır: her bileşim bir "olası gerçek"
+        ivme = np.array([pga_g if s_ is None else 0.4 * s_ * zemin_katsayilari(s_, None, z)[0] for z in siniflar], float)
+        pg.append(ivme)
+        for u in (0.1, 0.3, 0.5, 0.7, 0.9):
+            for vo in np.linspace(stok[0], stok[1], 5):
+                D = _hasar_dagilimi(_siddet(ivme, u), vo)
+                a_ = D[:, 4:].sum(axis=1)
+                agir.append(N @ a_), orta.append(N @ D[:, 3]), kisi.append(nuf * (pay @ a_))
+                dag.append(N.sum(axis=0) @ D / N.sum())
+    agir, orta, kisi, dag = map(np.array, (agir, orta, kisi, dag))
+    hx["bina"] = N.sum(axis=1).astype(int)
+    hx["agir_yikik"] = np.median(agir, axis=0)
+    hx["agir_dusuk"], hx["agir_yuksek"] = np.percentile(agir, [10, 90], axis=0)
+    hx["orta_hasar"] = np.median(orta, axis=0)
+    hx["agir_payi"] = hx["agir_yikik"] / hx["bina"].replace(0, np.nan)
+    hx["etkilenen_kisi"] = np.median(kisi, axis=0)
+    # sıralama kararlılığı: hücre her bileşimde ilk %20'de mi?
+    k = max(int(0.2 * (hx["bina"] > 0).sum()), 1)
+    hx["ilk20_payi"] = np.mean([(x >= np.sort(x)[-k] * (1 - 1e-9)) & (x > 0) for x in agir], axis=0)      # eşitler birlikte sayılır
+    ad = ["hasarsız", "hafif (D1–D2)", "orta (D3)", "ağır ve yıkık (D4–D5)"]
+    gr = np.c_[dag[:, 0], dag[:, 1:3].sum(axis=1), dag[:, 3], dag[:, 4:].sum(axis=1)] * N.sum()
+    oz = pd.DataFrame({"hasar": ad, "ortanca_bina": np.median(gr, axis=0).round(-1).astype(int),
+                       "dusuk_%10": np.percentile(gr, 10, axis=0).round(-1).astype(int), "yuksek_%90": np.percentile(gr, 90, axis=0).round(-1).astype(int)})
+    kok = f"{alan}_{dist}_deprem_hasar"
+    oz.to_csv(f"{_ck(alan, 'tablo')}/{kok}.csv", index=False, encoding="utf-8-sig")
+    hx.to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{kok}.geojson", driver="GeoJSON")
+    iv = np.array(pg)
+    print("Yer ivmesi (0,4·SDS): " + ", ".join(f"{z} {iv[:, i].min():.2f}" + (f"–{iv[:, i].max():.2f}" if len(iv) > 1 else "") + " g"
+                                               for i, z in enumerate(siniflar)))
+    if kestirim:
+        print("⚠ AFAD değeri girilmedi: Ss yayımlanmış tek bir SDS değerinden kestirildi "
+              f"({Ss[0]:g}–{Ss[1]:g}). tdth.afad.gov.tr → DD-2 → Ss değerini Ss= ile verin.")
+    print(f"{int(N.sum())} bina · zemin payı: " + ", ".join(f"{z} %{100 * N[:, i].sum() / N.sum():.0f}" for i, z in enumerate(siniflar)))
+    print(oz.to_string(index=False))
+    if nuf.sum():
+        t = kisi.sum(axis=1)
+        print(f"Ağır hasarlı ve yıkık binalarda yaşayan: ortanca {np.median(t):.0f} kişi (%10–%90: {np.percentile(t, 10):.0f}–{np.percentile(t, 90):.0f}); barınma ihtiyacı ölçüsüdür, can kaybı değildir.")
+    il = hx.sort_values("agir_yikik", ascending=False).head(8)
+    print("\nEn çok ağır hasar beklenen hücreler (sıra, toplam sayıdan daha güvenilirdir):")
+    print(il[["hex_no", "bina", "agir_yikik", "agir_dusuk", "agir_yuksek", "ilk20_payi"]].round(2).to_string(index=False))
+    print("⚠", HASAR_NOT)
+    fig = Figure(figsize=(6.2, 5.2), facecolor="white")
+    ax = fig.add_axes([0.01, 0.02, 0.82, 0.96])
+    hx.plot(ax=ax, column="agir_yikik", cmap="OrRd", edgecolor="white", linewidth=0.3, legend=True,
+            legend_kwds={"shrink": 0.6, "label": "beklenen ağır hasarlı ve yıkık bina (ortanca)"})
+    ax.set_axis_off()
+    hedef = f"{_ck(alan, 'raster')}/{kok}.png"
+    fig.savefig(hedef, dpi=160)
+    if onizleme:
+        _onizle(hedef)
+    return hx, oz
+
+
 # ================================================================ DERE TAŞKIN HESABI (yağış → debi → derinlik)
 # Yağış: yıllık en büyük günlük yağışlara lognormal dağılım; süreye dağıtım MGM'nin şiddetli yağış eşiklerinin oranlarıyla;
 #   alansal azaltma ABD Hava Bürosu TP-29 eğrisinin Leclerc ve Schaake (1972) denklemi.
@@ -4600,6 +4727,22 @@ TASKIN_NOT = ("Ön hesaptır; DSİ taşkın yayılım haritasının yerine geçm
 def _z_t(T):
     from scipy.stats import norm
     return norm.ppf(1 - 1 / np.asarray(T, float))
+
+
+def _yagis_indir(requests, param, deneme=3):
+    """Yağış arşivi isteği; geçici hatada bekleyip yeniden dener."""
+    import time
+    for i in range(deneme):
+        try:
+            r_ = requests.get(OPENMETEO, params=param, timeout=120)
+            r_.raise_for_status()
+            if "daily" not in r_.json():
+                raise ValueError("beklenmeyen yanıt")
+            return r_
+        except Exception:
+            if i == deneme - 1:
+                raise
+            time.sleep(2 * (i + 1))
 
 
 def yagis_tekerrur(alan, yer, kayit=None):
@@ -4639,9 +4782,20 @@ def yagis_tekerrur(alan, yer, kayit=None):
             import requests
             lat, lon = konum(yer)
             son = pd.Timestamp.now().year - 1
-            r_ = requests.get(OPENMETEO, params={"latitude": lat, "longitude": lon, "start_date": "1950-01-01", "end_date": f"{son}-12-31",
-                                                 "daily": "precipitation_sum", "timezone": "auto", "models": "era5"}, timeout=120)
-            r_.raise_for_status()
+            try:
+                r_ = _yagis_indir(requests, {"latitude": lat, "longitude": lon, "start_date": "1950-01-01", "end_date": f"{son}-12-31",
+                                                 "daily": "precipitation_sum", "timezone": "auto", "models": "era5"})
+            except Exception as ex:
+                if not kayit:
+                    raise RuntimeError("Yağış arşivi yanıt vermedi. Sonra yeniden deneyin ya da "
+                                       f"{alan}_yagis_yillik.csv (yil, mm) dosyasını koyun.") from ex
+                # yalnız istasyon rekoru: değişim katsayısı 0,35 VARSAYIMIYLA lognormal; dosyaya yazılmaz, sonraki çalıştırma yeniden dener
+                be = math.sqrt(math.log(1 + 0.35 ** 2))
+                m_ = kayit["son"] - kayit["ilk"] + 1
+                al = math.log(kayit["mm"]) - be * float(_z_t(1 / (1 - 0.5 ** (1 / m_))))
+                print(f"⚠ Yağış arşivi yanıt vermedi ({type(ex).__name__}); yalnız istasyon rekoru ve varsayılan değişkenlik kullanıldı.")
+                return {"P": lambda T_, saat: float(np.exp(al + be * _z_t(T_)) * GUNLUK_24S * dagit(saat)),
+                        "kaynak": f"istasyon rekoru {kayit['mm']} mm, değişkenlik varsayım (CV 0,35)", "olcek": 1.0, "yil": None}
             g = r_.json()["daily"]
             sr = pd.Series(pd.to_numeric(pd.Series(g["precipitation_sum"]), errors="coerce").to_numpy(), index=pd.to_datetime(g["time"]))
             ym = sr.groupby(sr.index.year).agg(["max", "count"])
