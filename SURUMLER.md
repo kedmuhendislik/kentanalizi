@@ -1,5 +1,9 @@
 # Sürümler
 
+## 0.38.1
+- Aynı yerin daha geniş önbelleği varsa OSM katmanları ondan kesilir; küçük alan için yeniden indirme beklenmez.
+- Geniş alanlı posterler (desen, odak, büyüme, hizmet) kadrajı kente kurar, köyler dışarıda kalır; `kadraj="kare"` eski görünümü verir.
+
 ## 0.38.0 — altı yeni görsel dil
 - `desen_poster`: her büyüme dönemi ayrı bir işaretle dokunur (çizgi, nokta, artı); sanayi taralı, taşkın dolu.
 - `kabartma_poster`: il ya da ilçe, gerçek yükseklikle kabarır ve gölgesi kâğıda düşer.

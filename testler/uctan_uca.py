@@ -356,6 +356,7 @@ ADIMLAR += [
     ("yagis", lambda: _yagis()),
     ("vaka_verisi", lambda: _vaka_verisi()),
     ("arazi_modeli_ve_sinama", lambda: _arazi_sinama()),
+    ("onbellek_kesme", lambda: _onbellek_kesme()),
     ("bina_yasi", lambda: _bina_yasi()),
     ("deprem_hasar", lambda: _deprem_hasar()),
     ("taskin_sondaj_konum_poster", lambda: _yeni_posterler()),
@@ -669,6 +670,15 @@ def _arazi_sinama():
     e_ = ka._esik_yuksekligi(z_, zf_, hd_, dr_, z_)
     ok = np.isfinite(e_[1, 10:14])
     assert (~ok | (e_[1, 10:14] > 3)).all(), e_[1, 10:14]
+
+
+def _onbellek_kesme():
+    a_ = "kesme"
+    g = gpd.GeoDataFrame({"building": ["yes"] * 3}, geometry=[Point(cx, cy).buffer(9), Point(cx + 900, cy).buffer(9), Point(cx + 2500, cy).buffer(9)], crs=utm).to_crs(4326)
+    g.to_file(ka._vy(a_, 3000, "bina"), driver="GeoJSON")
+    ka._raster_yaz(ka._vy(a_, 3000, "dem", "tif"), np.ones((230, 230), "float32"), from_origin(cx - 3450, cy + 3450, 30, 30), utm)
+    assert len(ka.getir(a_, Y, 1000, "bina")) == 2 and os.path.exists(ka._vy(a_, 1000, "bina"))
+    assert ka._buyukten(a_, (Y[0] + 0.03, Y[1]), 1000, "bina") is None      # başka merkez: geniş alan kapsamıyor
 
 
 def _bina_yasi():

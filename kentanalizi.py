@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.38.0"
+SURUM = "0.38.1"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -228,13 +228,42 @@ def _bos():
 
 
 # ---------------------------------------------------------------- veri
+def _buyukten(alan, yer, dist, katman):
+    """Aynı yerin daha geniş önbelleği varsa katmanı ondan keser (indirme yapmaz) → GeoDataFrame ya da None.
+
+    Aynı alan adı başka bir merkezle kullanılmış olabilir: geniş alanın DEM'i küçük kareyi içermiyorsa kullanılmaz.
+    """
+    import rasterio
+    if not os.path.isdir(f"{VERI}/{alan}"):
+        return None
+    aday = sorted(int(m.group(1)) for f in os.listdir(f"{VERI}/{alan}") if (m := _re.match(rf"{_re.escape(alan)}_(\d+)_{katman}\.geojson$", f)))
+    for D in (q for q in aday if q > dist):
+        dy = _vy(alan, D, "dem", "tif")
+        if not os.path.exists(dy):
+            continue
+        with rasterio.open(dy) as h:
+            b_, c_ = h.bounds, h.crs
+        x, y = gpd.GeoSeries(gpd.points_from_xy(*zip(konum(yer)[::-1])), crs=4326).to_crs(c_).iloc[0].coords[0]
+        if abs((b_.left + b_.right) / 2 - x) + dist > D or abs((b_.bottom + b_.top) / 2 - y) + dist > D:
+            continue
+        g = gpd.read_file(_vy(alan, D, katman))
+        g = g[g.intersects(calisma_alani(yer, dist))].reset_index(drop=True)
+        if len(g):
+            g.to_file(_vy(alan, dist, katman), driver="GeoJSON")
+            print(f"{katman}: {D} m'lik önbellekten kesildi")
+            return g
+    return None
+
+
 def getir(alan, yer, dist, katman):
     """Katmanı Drive önbelleğinden okur; yoksa indirip kaydeder."""
     yol = _vy(alan, dist, katman)
     if os.path.exists(yol):
         gdf = gpd.read_file(yol)
     else:
-        gdf = _indir_katman(yer, dist, katman, yol)
+        gdf = _buyukten(alan, yer, dist, katman)
+        if gdf is None:
+            gdf = _indir_katman(yer, dist, katman, yol)
     if len(gdf):
         gdf = _onar(gdf)
     if katman == "yol" and len(gdf) and "highway" in gdf.columns:
@@ -5832,17 +5861,44 @@ def _izgaraya(a, tr, k):
     return _ornekle(Katman("a", a, tr, k.crs), X.ravel(), Y.ravel(), "nearest").reshape(H, W)
 
 
+def _kent_maske(dn, res):
+    """Kent: aralarında 2 × BUYUME_KOPUK'tan az boşluk olan en büyük yerleşim kümesi; köy ve tesisler dışarıda."""
+    from scipy.ndimage import distance_transform_edt, label
+    bag, nb = label(distance_transform_edt(dn == 0, sampling=res) <= BUYUME_KOPUK)
+    return bag == np.argmax(np.bincount(bag[dn > 0], minlength=nb + 1)) if nb else dn > 0
+
+
+def _kente_kadraj(ax, alan, yer, dist, pay=0.07):
+    """Tuvali, oranını bozmadan, köyler hariç kente oturtur → (x0, x1, y0, y1). Kent kareyi zaten dolduruyorsa dokunmaz."""
+    x0, x1 = ax.get_xlim()
+    y0, y1 = ax.get_ylim()
+    try:
+        k = yerlesim_yili(alan, yer, dist)
+        m = _kent_maske(_donem(k.dizi), k.transform.a) & np.isfinite(k.dizi)
+        r_, c_ = np.nonzero(m)
+        a0, a1 = (k.transform.c + np.percentile(c_, q) * k.transform.a for q in (0.5, 99.5))
+        b1, b0 = (k.transform.f + np.percentile(r_, q) * k.transform.e for q in (0.5, 99.5))
+    except Exception:
+        return x0, x1, y0, y1
+    oran = (x1 - x0) / (y1 - y0)
+    gx, gy = (a1 - a0) * (1 + 2 * pay), (b1 - b0) * (1 + 2 * pay)
+    gx, gy = max(gx, gy * oran), max(gy, gx / oran)
+    if gx >= (x1 - x0) * 0.97:
+        return x0, x1, y0, y1
+    mx, my = (a0 + a1) / 2, (b0 + b1) / 2
+    ax.set_xlim(mx - gx / 2, mx + gx / 2), ax.set_ylim(my - gy / 2, my + gy / 2)
+    return mx - gx / 2, mx + gx / 2, my - gy / 2, my + gy / 2
+
+
 def _kent_donem(alan, yer, dist):
     """Sınanmış yerleşim yılı ızgarası, yalnız kent → (Katman, dönem kodu dizisi, kent dışı ha, sınama sonucu)."""
-    from scipy.ndimage import distance_transform_edt, label
     with _ctx.redirect_stdout(_io.StringIO()):
         gecti, _ = yas_sinama(alan, yer)
     if gecti is False:
         raise RuntimeError("Tarihleme verisi bu kentte sınamayı geçmedi; büyüme yorumu yapılmaz (ka.yas_sinama).")
     k = yerlesim_yili(alan, yer, dist)
     dn = _donem(k.dizi)
-    bag, nb = label(distance_transform_edt(dn == 0, sampling=k.transform.a) <= BUYUME_KOPUK)      # kent: en büyük bitişik yerleşim
-    kent = bag == np.argmax(np.bincount(bag[dn > 0], minlength=nb + 1)) if nb else dn > 0
+    kent = _kent_maske(dn, k.transform.a)
     disarida = float(((dn > 0) & ~kent).sum() * k.transform.a ** 2 / 1e4)
     dn = np.where(kent, dn, 0)
     if not (dn > 1).any():
@@ -8312,13 +8368,15 @@ BUYUME_PALET = {
     "kor": {"zemin": "#14110f", "yol": "#0d0b0a", "atif": "#8d8070", "ilk": "#ffe9bd", "son": "#4a1d1a", "su": "#3ba3ac"}}
 
 
-def buyume_poster(alan, yer, dist, palet="halka", format="ig", adim=2, onizleme=True):
+def buyume_poster(alan, yer, dist, palet="halka", format="ig", adim=2, kadraj="kent", onizleme=True):
     """Büyüme halkaları posteri: kentin 1985–2015 yayılışı ağaç halkaları gibi üst üste (yazısız); ana dere taşkını varsa ince çizgiyle."""
     from scipy.ndimage import zoom, gaussian_filter
     from matplotlib.colors import LinearSegmentedColormap
     p = BUYUME_PALET[palet]
     k = yerlesim_yili(alan, yer, dist)
     fig, ax, _p, crs, olcek = _tuval(yer, dist, format, p["zemin"])
+    if kadraj == "kent":
+        _kente_kadraj(ax, alan, yer, dist)
     f = max(int(round(1400 / max(k.dizi.shape))), 1)   # eğriler zaten yumuşak; büyük ızgara belleği taşırıyor
     H, W = (n * f for n in k.dizi.shape)
     X = k.transform.c + (np.arange(W) + 0.5) * k.transform.a / f
@@ -8363,11 +8421,13 @@ ISIK_PALET = {
     "kagit": {"zemin": "#f3efe6", "atif": "#7a7264", "renk": {0: "#dcd5c6", 1: "#b9b7a4", 2: "#4f8a80", 3: "#123c43"}}}
 
 
-def hizmet_poster(alan, yer, dist, palet="gece", format="ig", onizleme=True):
+def hizmet_poster(alan, yer, dist, palet="gece", format="ig", kadraj="kent", onizleme=True):
     """Işığı yanan sokaklar: her sokak, yürüme mesafesindeki hizmet sayısına (okul, sağlık, park) göre parlar; hizmetsiz sokak sönük (yazısız)."""
     from matplotlib.collections import LineCollection as _LC
     p = ISIK_PALET[palet]
     fig, ax, _p, crs, olcek = _tuval(yer, dist, format, p["zemin"])
+    if kadraj == "kent":
+        _kente_kadraj(ax, alan, yer, dist)
     M, xy, ana, (u, v, geo) = _ag_seyrek(alan, yer, dist, crs)
     P, _ = _hizmet_yerleri(alan, yer, dist, crs)
     say = sum((_uzaklik(M, xy, ana, P[t]) <= HIZMET[t][1]).astype(int) for t in ("okul", "saglik", "park"))
@@ -8391,15 +8451,18 @@ DESEN_PALET = {
     "kiremit": {"zemin": "#c4532f", "ana": "#fbeeda", "vurgu": "#1d2a35", "su": "#a8431f", "atif": "#f3d7c0"}}
 
 
-def desen_poster(alan, yer, dist, palet="murekkep", format="ig", sik=92, onizleme=True):
+def desen_poster(alan, yer, dist, palet="murekkep", format="ig", sik=84, kadraj="kent", onizleme=True):
     """Desenle kodlanmış kent (yazısız): her büyüme dönemi ayrı bir işaretle dokunur, ana yollar boşluk olarak açılır.
 
     1985 ve öncesi: sık yatay çizgi · 1986–1990: iri nokta · 1991–2000: küçük nokta · 2001 sonrası: vurgu renginde artı ·
+    kadraj: "kent" (köyler dışında kalır) | "kare" (bütün alan)
     sanayi: eğik tarama · yeşil: üçgen · ana dere taşkını (taskin_guven varsa): dolu vurgu
     """
     from matplotlib.collections import LineCollection as _LC, PolyCollection
     p = DESEN_PALET[palet]
     fig, ax, (x0, x1, y0, y1), crs, olcek = _tuval(yer, dist, format, p["zemin"])
+    if kadraj == "kent":
+        x0, x1, y0, y1 = _kente_kadraj(ax, alan, yer, dist)
     k = yerlesim_yili(alan, yer, dist)
     a = (x1 - x0) / sik                                  # doku aralığı (m)
     X, Y = np.meshgrid(np.arange(x0 + a / 2, x1, a), np.arange(y0 + a / 2, y1, a))
@@ -8691,7 +8754,7 @@ ODAK_PALET = {
     "mercan": {"zemin": "#101418", "blok": "#39424c", "yeni": "#262d35", "yol": "#101418", "su": "#e8e4da", "vurgu": "#ff6b4a", "atif": "#77808a"}}
 
 
-def odak_poster(alan, yer, dist, tur="park", palet="limon", format="ig", en_cok=36, onizleme=True):
+def odak_poster(alan, yer, dist, tur="park", palet="limon", format="ig", en_cok=36, kadraj="kent", onizleme=True):
     """Odak ağı: kentin parkları (ya da okulları, sağlık yerleri) düğüm; komşu düğümler kesikli çizgiyle bağlanır, dere kalın siyah (yazısız).
 
     Bağ kuralı Gabriel komşuluğudur: iki düğümü çap kabul eden dairede başka düğüm yoksa bağlanırlar. Uzun bağ, arada boşluk demektir.
@@ -8701,7 +8764,9 @@ def odak_poster(alan, yer, dist, tur="park", palet="limon", format="ig", en_cok=
     from matplotlib.collections import LineCollection as _LC, PolyCollection
     p = ODAK_PALET[palet]
     fig, ax, (x0, x1, y0, y1), crs, olcek = _tuval(yer, dist, format, p["zemin"])
-    b, yol, su = _gorsel_katmanlar(alan, yer, dist, crs)
+    if kadraj == "kent":
+        x0, x1, y0, y1 = _kente_kadraj(ax, alan, yer, dist)
+    _, yol, su = _gorsel_katmanlar(alan, yer, dist, crs)
     k = yerlesim_yili(alan, yer, dist)
     H, W = k.dizi.shape
     from scipy.ndimage import gaussian_filter
