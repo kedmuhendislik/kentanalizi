@@ -1,5 +1,9 @@
 # Sürümler
 
+## 0.36.1
+- `kent_buyumesi`: kent, çevresindeki köy ve tesislerden ayrıldı (bitişik en büyük yerleşim). 0.36.0'da köyler yüzünden "yakın çevre" bütün kareyi
+  kaplıyordu; o sürümün seçicilik sayıları kullanılmamalı.
+
 ## 0.36.0 — kent nereye büyüdü?
 - WSF Evolution Batman'da sınamayı geçti: 1985 alanı 1.074 ha (yayın 1.033), alan oranı 0,34 (yayın 0,37), mahalle sırası 0,78 (eşik 0,75; sınıra yakın).
 - `kent_buyumesi`: her dönemde yerleşime açılan yerin taşkın, zemin ve eğim payı, yönü, bugünkü nüfusu ve seçiciliği (kent o koşula yönelmiş mi,

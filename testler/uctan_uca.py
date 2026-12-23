@@ -762,6 +762,18 @@ def _bina_yasi():
         assert w0["taskin_guclu_%"] == 0 and 17 < w1["taskin_guclu_%"] < 23             # 300 m / 1500 m
         assert w1["yon"].startswith("doğu") and abs(bs["taskin_guclu"].iloc[-1] - 1) < 0.1      # doğudaki bütün boş yer doldu: seçicilik 1
         assert abs(bt["alan_ha"].sum() - np.isfinite(k_.dizi).sum() * 0.09) < 2
+        # kentten kopuk köy hesaba girmez; seçenek alanı yalnız kentin çevresidir
+        a2 = np.full(k_.dizi.shape, np.nan, "float32")
+        a2[40:60, 40:50], a2[40:60, 50:56], a2[5:9, 90:94] = 1985, 2005, 2005
+        yv_ = ka._vy(A, R, "yerlesim_yili", "tif")
+        ka._raster_yaz(yv_, a2, k_.transform, k_.crs)
+        ka.yas_sinama = lambda *a, **q: (True, None)
+        try:
+            b2, s2_, _ = ka.kent_buyumesi(A, Y, R, onizleme=False)
+        finally:
+            ka.yas_sinama = eski_s
+        assert abs(b2["alan_ha"].sum() - (200 + 120) * 0.09) < 1.1 and s2_["secenek_ha"].iloc[0] < 700
+        ka._raster_yaz(yv_, k_.dizi, k_.transform, k_.crs)
         for p in ka.BUYUME_PALET:
             y_ = ka.buyume_poster(A, Y, R, palet=p, onizleme=False)
             assert "yayilis_1985" in open(y_ + ".svg", encoding="utf-8").read()

@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.36.0"
+SURUM = "0.36.1"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -5796,6 +5796,7 @@ def taskin_harita(kat, kollar=None):
 # Seçicilik = (dönemde yerleşime açılan alandaki pay) / (dönem başında boş duran alandaki pay). 1'den büyükse büyüme o koşula
 # yönelmiş, küçükse kaçınmış demektir. Payda kentin yakın çevresidir: dönem sonu yerleşimine BUYUME_CEVRE'den yakın boş yer.
 BUYUME_CEVRE = 1000.0      # m; kabul. Uzak dağ yamacı ya da ova "seçenek" sayılmasın diye
+BUYUME_KOPUK = 150.0       # m; kabul. Kente bundan uzak yerleşimler (köy, tesis) kentin parçası sayılmaz
 BUYUME_KOSUL = {"taskin_guclu": "ana dere taşkını (güçlü)", "taskin_ana": "ana dere taşkını (güçlü + olası)",
                 "yan_dere": "yan dere uyarısı", "zayif_zemin": "ZD ya da daha zayıf zemin (tahmin)", "dik": "eğim ≥ 15°"}
 BUYUME_NOT = ("Bugünkü tehlike haritaları geçmişe uygulanır: kanal, dolgu ve yağmursuyu hattı sonradan yapılmış olabilir. Zemin sınıfı topoğrafyadan "
@@ -5815,13 +5816,17 @@ def kent_buyumesi(alan, yer, dist, onizleme=True):
 
     Kent kaydı varsa önce yas_sinama yapılır; geçmezse hesap durur. Taşkın güven haritası yoksa üretilir (uzun sürebilir).
     """
-    from scipy.ndimage import distance_transform_edt
+    from scipy.ndimage import distance_transform_edt, label
     with _ctx.redirect_stdout(_io.StringIO()):
         gecti, _ = yas_sinama(alan, yer)
     if gecti is False:
         raise RuntimeError("Tarihleme verisi bu kentte sınamayı geçmedi; büyüme yorumu yapılmaz (ka.yas_sinama).")
     k = yerlesim_yili(alan, yer, dist)
     dn, a_ha = _donem(k.dizi), k.transform.a ** 2 / 1e4
+    bag, nb = label(distance_transform_edt(dn == 0, sampling=k.transform.a) <= BUYUME_KOPUK)      # kent: en büyük bitişik yerleşim
+    kent = bag == np.argmax(np.bincount(bag[dn > 0], minlength=nb + 1)) if nb else dn > 0
+    disarida = ((dn > 0) & ~kent).sum() * a_ha
+    dn = np.where(kent, dn, 0)
     if not (dn > 1).any():
         raise RuntimeError("Bu karede 1985 sonrası yeni yerleşim yok.")
     gy_ = _vy(alan, dist, "taskinguven_500doygun", "tif")
@@ -5884,6 +5889,7 @@ def kent_buyumesi(alan, yer, dist, onizleme=True):
                 ss[n] = round(pm / pb, 2) if c[bos].sum() * a_ha >= 5 else np.nan      # 5 ha'dan az seçenekte oran anlamsız
             sec.append(ss)
     t, sc = pd.DataFrame(sat), pd.DataFrame(sec)
+    print(f"Kent: bitişik yerleşim {(dn > 0).sum() * a_ha:.0f} ha. Kente {BUYUME_KOPUK:g} m'den uzak {disarida:.0f} ha (köy, tesis) hesaba katılmadı.")
     print("Dönem dönem yerleşime açılan yer:")
     print(t.to_string(index=False))
     print("\nSeçicilik (1: rastgele, > 1: büyüme oraya yönelmiş, < 1: kaçınmış; boş: 5 ha'dan az seçenek):")
@@ -5893,7 +5899,7 @@ def kent_buyumesi(alan, yer, dist, onizleme=True):
     for n in ("taskin_ana", "zayif_zemin"):
         c = kosul[n]
         if eski.any():
-            print(f"{BUYUME_KOSUL[n]}: 1985 yerleşiminin %{100 * c[eski].mean():.1f}'i, sonradan açılan yerin %{100 * c[yeni].mean():.1f}'i "
+            print(f"{BUYUME_KOSUL[n]} payı: 1985 yerleşiminde %{100 * c[eski].mean():.1f}, sonradan açılan yerde %{100 * c[yeni].mean():.1f} "
                   f"({(c & yeni).sum() * a_ha:.0f} ha)")
     if gecti is None:
         print("⚠ Bu kent için bağımsız kayıt yok; tarihleme sınanmadı.")
