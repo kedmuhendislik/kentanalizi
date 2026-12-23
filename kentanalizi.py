@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.39.0"
+SURUM = "0.40.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -213,14 +213,74 @@ def calisma_alani(yer, dist):
     return box(*ox.utils_geo.bbox_from_point(konum(yer), dist))
 
 
-def _indir(fonk):
-    for url in SUNUCULAR:
-        try:
-            ox.settings.overpass_url = url
-            return fonk()
-        except Exception as e:
-            print("  olmadı:", url, type(e).__name__)
-    raise RuntimeError
+class VeriYok(RuntimeError):
+    """Sunucu yanıt verdi ama bu alanda kayıt yok (indirme hatası değil)."""
+
+
+class _KisaBekleme:
+    """osmnx meşgul sunucuda 55 sn'lik aralarla sonsuza dek bekler; burada ilk meşgul yanıtta sonraki sunucuya geçilir."""
+    def __init__(self, asil):
+        self._asil = asil
+
+    def __getattr__(self, ad):
+        return getattr(self._asil, ad)
+
+    def sleep(self, sn):
+        if sn > 20:
+            raise TimeoutError("sunucu meşgul")
+        self._asil.sleep(sn)
+
+
+def _indir(fonk, tur=2):
+    """Overpass sunucularını sırayla dener (tur kez). Kayıt yoksa VeriYok, hiçbiri yanıt vermezse RuntimeError."""
+    import time as _t
+    from osmnx import _overpass as _op
+    asil = _op.time
+    _op.time = _KisaBekleme(asil) if not isinstance(asil, _KisaBekleme) else asil
+    try:
+        for t in range(tur):
+            for url in SUNUCULAR:
+                try:
+                    ox.settings.overpass_url = url
+                    return fonk()
+                except Exception as e:
+                    if type(e).__name__ == "InsufficientResponseError" and "remark" not in str(e).lower() and "dict" not in str(e).lower():
+                        raise VeriYok(str(e)[:120]) from e
+                    print("  olmadı:", url.split("/")[2], type(e).__name__)
+            if t + 1 < tur:
+                _t.sleep(8)
+    finally:
+        _op.time = asil
+    raise RuntimeError("Overpass sunucuları yanıt vermedi")
+
+
+def _guvenli_yaz(yol, yazici):
+    """Önce geçici dosyaya yazar, sonra yerine koyar: yarıda kesilen indirme bozuk önbellek bırakmaz."""
+    kok, uz = os.path.splitext(yol)
+    gec = f"{kok}.yaziliyor{uz}"
+    try:
+        yazici(gec)
+        os.replace(gec, yol)
+    finally:
+        if os.path.exists(gec):
+            os.remove(gec)
+
+
+def _saglam(yol):
+    """Önbellek dosyası okunabiliyor mu? Okunamıyorsa .bozuk uzantısıyla kenara alınır (silinmez) ve yeniden indirilir."""
+    try:
+        if yol.endswith(".tif"):
+            import rasterio
+            with rasterio.open(yol) as d:
+                d.read(1, window=((0, min(8, d.height)), (0, min(8, d.width))))
+                d.read(1, window=((max(d.height - 8, 0), d.height), (0, d.width)))
+        else:
+            gpd.read_file(yol, rows=1)
+        return True
+    except Exception:
+        os.replace(yol, yol + ".bozuk")
+        print(f"⚠ Bozuk önbellek kenara alındı, yeniden indiriliyor: {os.path.basename(yol)}")
+        return False
 
 
 def _bos():
@@ -244,6 +304,7 @@ def _dpi(fig, taban=300):
     return taban * (KALITE["kat"] if uzun * KALITE["kat"] <= 6000 else 1)
 
 
+_SAGLAM = set()                                          # bu oturumda sağlamlığı denetlenen dosyalar
 _BELLEK, _BELLEK_SINIR = {}, 600e6                       # oturum belleği: aynı dosya her çağrıda yeniden okunmaz
 
 
@@ -290,7 +351,7 @@ def _buyukten(alan, yer, dist, katman):
         g = gpd.read_file(_vy(alan, D, katman))
         g = g[g.intersects(calisma_alani(yer, dist))].reset_index(drop=True)
         if len(g):
-            g.to_file(_vy(alan, dist, katman), driver="GeoJSON")
+            _guvenli_yaz(_vy(alan, dist, katman), lambda f, g_=g: g_.to_file(f, driver="GeoJSON"))
             print(f"{katman}: {D} m'lik önbellekten kesildi")
             return g
     return None
@@ -306,7 +367,11 @@ def getir(alan, yer, dist, katman):
         if katman == "yol" and len(gdf) and "highway" in gdf.columns:
             gdf["sinif"] = gdf["highway"].map(yol_sinifi)
         return gdf
+    if os.path.exists(yol) and ("katman", yol) not in _SAGLAM and _saglam(yol):
+        _SAGLAM.add(("katman", yol))
     if not os.path.exists(yol):
+        if os.path.exists(yol + ".yok"):                 # sunucu daha önce "kayıt yok" dedi: yeniden sorulmaz
+            return _bos()
         gdf = _buyukten(alan, yer, dist, katman)
         if gdf is None:
             gdf = _indir_katman(yer, dist, katman, yol)
@@ -340,7 +405,7 @@ def _indir_katman(yer, dist, katman, yol):
     try:
         if katman == "yol":
             G = _indir(lambda: ox.graph_from_point(merkez, dist=dist, network_type="all"))
-            ox.save_graphml(G, yol.replace(".geojson", ".graphml"))
+            _guvenli_yaz(yol.replace(".geojson", ".graphml"), lambda g: ox.save_graphml(G, g))
             gdf = ox.graph_to_gdfs(ox.convert.to_undirected(G), nodes=False).reset_index()
             sutunlar = ["geometry", "highway", "name", "length"]
         else:
@@ -348,14 +413,19 @@ def _indir_katman(yer, dist, katman, yol):
             sutunlar = ["geometry", "name"] + list(KATMANLAR[katman])
             if katman == "bina":
                 sutunlar += ["building:levels", "height", "amenity"]
+    except VeriYok:
+        print(f"  bu alanda kayıt yok: {katman}")
+        with open(yol + ".yok", "w", encoding="utf-8") as fh:
+            fh.write(f"{pd.Timestamp.now():%Y-%m-%d}")
+        return _bos()
     except RuntimeError:
-        print("  veri yok ya da sunucular yanıt vermedi:", katman)
+        print(f"⚠ {katman} indirilemedi: sunucular yanıt vermedi. Sonuçlar bu katman olmadan eksik kalır; ka.veri_hazirla ile yeniden deneyin.")
         return _bos()
     gdf = gdf[[c for c in sutunlar if c in gdf.columns]].copy()
     for c in gdf.columns:
         if c != "geometry":
             gdf[c] = gdf[c].apply(lambda v: ", ".join(map(str, v)) if isinstance(v, list) else v)
-    gdf.to_file(yol, driver="GeoJSON")
+    _guvenli_yaz(yol, lambda g: gdf.to_file(g, driver="GeoJSON"))
     return gdf
 
 
@@ -367,7 +437,7 @@ def yenile(alan, dist, katmanlar):
                 os.remove(f)
                 print("silindi:", f)
     for k in katmanlar:
-        for uz in ("geojson", "graphml", "tif"):
+        for uz in ("geojson", "graphml", "tif", "geojson.yok"):
             f = _vy(alan, dist, k, uz)
             if os.path.exists(f):
                 os.remove(f)
@@ -902,6 +972,8 @@ def dem(alan, yer, dist):
     from rasterio.merge import merge
     from rasterio.warp import reproject, Resampling, calculate_default_transform
     yol = _vy(alan, dist, "dem", "tif")
+    if os.path.exists(yol) and ("dem", yol) not in _SAGLAM and _saglam(yol):
+        _SAGLAM.add(("dem", yol))
     if os.path.exists(yol):
         with rasterio.open(yol) as d:
             eski = d.crs
@@ -911,6 +983,8 @@ def dem(alan, yer, dist):
                 if f.startswith(f"{alan}_{dist}_") and any(k in f for k in ("hand", "drenaj", "svf_arazi")):
                     os.remove(f"{VERI}/{alan}/{f}")
             print("Yükseklik modeli ulusal metrik sisteme (TUREF/TM) göre yeniden hazırlanıyor.")
+    if not os.path.exists(yol):
+        _dem_buyukten(alan, yer, dist, yol)
     if not os.path.exists(yol):
         print("İndiriliyor: yükseklik modeli (Copernicus GLO-30)")
         w, s_, e, n = ox.utils_geo.bbox_from_point(konum(yer), dist * 1.15)
@@ -928,10 +1002,36 @@ def dem(alan, yer, dist):
         out = np.full((H, W), np.nan, dtype="float32")
         reproject(mozaik[0].astype("float32"), out, src_transform=tr, src_crs=kcrs,
                   dst_transform=dtr, dst_crs=utm, resampling=Resampling.bilinear, dst_nodata=np.nan)
-        with rasterio.open(yol, "w", driver="GTiff", height=H, width=W, count=1, dtype="float32",
-                           crs=utm, transform=dtr, nodata=np.nan, compress="deflate") as d:
-            d.write(out, 1)
+        if np.isfinite(out).mean() < 0.5:
+            raise RuntimeError("Yükseklik modeli eksik indi; bağlantıyı denetleyip yeniden deneyin.")
+        _raster_yaz(yol, out, dtr, utm, kaynak=DEM_ATIF)
     return _raster_oku(yol)[:3]
+
+
+def _dem_buyukten(alan, yer, dist, yol):
+    """Aynı merkezli daha geniş yükseklik modeli varsa pencereyi ondan keser."""
+    import rasterio
+    from rasterio.windows import Window
+    if not os.path.isdir(f"{VERI}/{alan}"):
+        return
+    crs = _metrik_crs(*konum(yer))
+    x, y = gpd.GeoSeries(gpd.points_from_xy(*zip(konum(yer)[::-1])), crs=4326).to_crs(crs).iloc[0].coords[0]
+    aday = sorted(int(m.group(1)) for f in os.listdir(f"{VERI}/{alan}") if (m := _re.match(rf"{_re.escape(alan)}_(\d+)_dem\.tif$", f)))
+    for D in (q for q in aday if q > dist):
+        try:
+            with rasterio.open(_vy(alan, D, "dem", "tif")) as d:
+                b_, t, g = d.bounds, d.transform, dist * 1.12
+                if d.crs is None or d.crs.to_epsg() != crs.to_epsg() or x - g < b_.left or x + g > b_.right or y - g < b_.bottom or y + g > b_.top:
+                    continue
+                c0, r0 = int((x - g - t.c) / t.a), int((t.f - y - g) / t.a)
+                p = Window(c0, r0, min(int(2 * g / t.a) + 2, d.width - c0), min(int(2 * g / t.a) + 2, d.height - r0))
+                a, pt = d.read(1, window=p), d.window_transform(p)
+        except Exception:
+            continue
+        if np.isfinite(a).mean() > 0.95:
+            _raster_yaz(yol, a, pt, crs, kaynak=DEM_ATIF)
+            print(f"yükseklik modeli: {D} m'lik önbellekten kesildi")
+            return
 
 
 def _dem_kare(alan, yer, dist):
@@ -3025,6 +3125,10 @@ def _izgara(yer, dist, res):
 
 
 def _raster_yaz(yol, a, tr, crs, **etiket):
+    _guvenli_yaz(yol, lambda g: _raster_yaz_(g, a, tr, crs, etiket))
+
+
+def _raster_yaz_(yol, a, tr, crs, etiket):
     import rasterio
     with rasterio.open(yol, "w", driver="GTiff", height=a.shape[0], width=a.shape[1], count=1, dtype=a.dtype,
                        crs=crs, transform=tr, compress="deflate",
@@ -5247,6 +5351,10 @@ def deprem_hasar(alan, yer, dist, Ss=None, stok=None, pga_g=None, boyut=250, yas
     stok  : ortalama hasar görebilirlik aralığını elle verir (yaşı devre dışı bırakır); 0,50 orta düzey tasarım, 0,66 deprem tasarımsız betonarme çerçeve.
     """
     kestirim = False
+    if pga_g is None and Ss is None and "Ss" in resmi_deger(alan):
+        rd = resmi_deger(alan)["Ss"]
+        Ss = rd["deger"]
+        print(f"Ss = {Ss:g} ({rd['kaynak']}, kayıt {rd['tarih']})")
     if pga_g is None and Ss is None:
         a = (vaka(yer) or {}).get("Ss_kestirim")
         if not a:
@@ -8180,6 +8288,125 @@ if(s)s.addEventListener('input',e=>dg.setProps({{layers:katmanlar(+e.target.valu
 
 
 # ---------------------------------------------------------------- kurulum ve erişim denetimi
+# ---------------------------------------------------------------- veri hazırlığı ve durumu
+RESMI_VERI = {                                           # ad: (dosya eki, neyi iyileştirir, nereden alınır)
+    "Ss (DD-2)": ("resmi.json", "deprem hasarı", "tdth.afad.gov.tr → DD-2 → Ss; ka.resmi_deger(alan, Ss=...)"),
+    "DSİ taşkın sınırı": ("dsi_taskin.geojson", "taşkın ve uygunluk", "DSİ Bölge Müdürlüğü'ne resmî yazıyla başvuru"),
+    "onaylı etüt haritası": ("etut.geojson", "yerleşime uygunluk", "belediye ya da Çevre ve Şehircilik İl Müdürlüğü"),
+    "sondaj ve SPT": ("sondaj.csv", "zemin, sıvılaşma, yeraltı suyu", "zemin etüt raporları; ka.sondaj_sablonu(alan)"),
+    "laboratuvar": ("lab.csv", "şişme potansiyeli", "zemin etüt raporları"),
+    "yıllık en büyük yağış": ("yagis_yillik.csv", "taşkın debisi", "MGM Bölge Müdürlüğü; yil, mm sütunları")}
+_VERI_ANALIZ = {"bina": "bütün analizler", "yol": "erişim, posterler", "su": "taşkın, posterler", "akarsu": "taşkın", "okul": "hizmete erişim", "saglik": "hizmete erişim",
+                "yesil": "hizmete erişim, posterler", "ibadet": "hizmete erişim", "sanayi": "posterler", "dem": "taşkın, zemin, kabartma", "nufus": "etkilenen kişi",
+                "yerlesim_yili": "kent büyümesi, deprem", "gedtm30": "taşkın güven düzeyi"}
+
+
+def resmi_deger(alan, Ss=None, kaynak="AFAD TDTH, DD-2"):
+    """Resmî sayısal değerleri alanın verisine kaydeder; ilgili analizler kendiliğinden kullanır. Değer vermeden çağrılırsa kayıtlıyı döndürür."""
+    import json
+    yol = f"{VERI}/{alan}/{alan}_resmi.json"
+    d = json.load(open(yol, encoding="utf-8")) if os.path.exists(yol) else {}
+    if Ss is not None:
+        Ss = float(Ss)
+        if not 0.05 <= Ss <= 3.5:
+            raise ValueError(f"Ss = {Ss} olağan aralığın dışında (0,05–3,5). DD-2 düzeyindeki Ss değerini, ondalık ayırıcı nokta ile yazın.")
+        d["Ss"] = {"deger": Ss, "kaynak": kaynak, "tarih": f"{pd.Timestamp.now():%Y-%m-%d}"}
+        os.makedirs(os.path.dirname(yol), exist_ok=True)
+        _guvenli_yaz(yol, lambda g: open(g, "w", encoding="utf-8").write(json.dumps(d, ensure_ascii=False, indent=1)))
+        print(f"Kaydedildi: Ss = {Ss:g} ({kaynak})")
+    return d
+
+
+def _osm_tamlik(alan, yer, dist):
+    """OSM bina verisinin tamlığı: uydunun yerleşim dediği hücrelerin yüzde kaçında 60 m içinde çizilmiş bina var?"""
+    from scipy.spatial import cKDTree
+    k = yerlesim_yili(alan, yer, dist)
+    b = getir(alan, yer, dist, "bina")
+    r_, c_ = np.nonzero(np.isfinite(k.dizi))
+    if not len(r_) or not len(b):
+        return 0.0
+    p = b.to_crs(k.crs).representative_point()
+    d = cKDTree(np.c_[p.x, p.y]).query(np.c_[k.transform.c + (c_ + 0.5) * k.transform.a, k.transform.f + (r_ + 0.5) * k.transform.e], distance_upper_bound=60)[0]
+    return float(np.isfinite(d).mean())
+
+
+def veri_durumu(alan, yer, dist, yaz=True):
+    """Alanın bütün verisi tek tabloda: hazır, boş, eksik ya da bozuk; hangi analizi etkilediği ve resmî verinin nereden alınacağı → DataFrame."""
+    sat = []
+    for k, etki in _VERI_ANALIZ.items():
+        yol = _vy(alan, dist, k, "tif" if k in ("dem", "nufus", "yerlesim_yili", "gedtm30") else "geojson")
+        d = {"veri": k, "tur": "açık veri", "durum": "EKSİK", "kayit": "", "tarih": "", "etkiledigi": etki, "not": "ka.veri_hazirla indirir"}
+        if os.path.exists(yol):
+            d["tarih"] = f"{pd.Timestamp(os.path.getmtime(yol), unit='s'):%Y-%m-%d}"
+            if not _saglam(yol):
+                d["durum"] = "BOZUK"
+            else:
+                d.update({"durum": "hazır", "not": ""})
+                if yol.endswith(".geojson"):
+                    d["kayit"] = len(getir(alan, yer, dist, k))
+                if (pd.Timestamp.now() - pd.Timestamp(os.path.getmtime(yol), unit="s")).days > 365:
+                    d["not"] = "1 yıldan eski; ka.yenile ile güncellenir"
+        elif os.path.exists(yol + ".yok"):
+            d.update({"durum": "boş", "not": "kaynakta kayıt yok"})
+        sat.append(d)
+    for ad, (ek, etki, nereden) in RESMI_VERI.items():
+        yol = f"{VERI}/{alan}/{alan}_{ek}"
+        var = os.path.exists(yol) and (ek != "resmi.json" or "Ss" in resmi_deger(alan))
+        sat.append({"veri": ad, "tur": "resmî veri", "durum": "hazır" if var else "yok", "kayit": "", "tarih": f"{pd.Timestamp(os.path.getmtime(yol), unit='s'):%Y-%m-%d}" if var else "",
+                    "etkiledigi": etki, "not": "" if var else nereden})
+    t = pd.DataFrame(sat)
+    if yaz:
+        print(t.to_string(index=False))
+        ek_ = t[t["durum"].isin(["EKSİK", "BOZUK"])]["veri"].tolist()
+        print("\nAçık veri tam." if not ek_ else "\n⚠ Eksik açık veri: " + ", ".join(ek_) + " → ka.veri_hazirla")
+        try:
+            tm = _osm_tamlik(alan, yer, dist)
+            print(f"Bina haritasının tamlığı: uydunun yerleşim gösterdiği yerin %{100 * tm:.0f}'inde çizilmiş bina var" +
+                  (". ⚠ Eksik; bina sayısına dayanan sonuçlar düşük çıkar." if tm < 0.8 else "."))
+        except Exception:
+            pass
+        rz = t[(t["tur"] == "resmî veri") & (t["durum"] == "yok")]
+        if len(rz):
+            print("Resmî veri gelirse iyileşecekler: " + "; ".join(f"{q.etkiledigi} ({q.veri})" for q in rz.itertuples()))
+    return t
+
+
+def veri_hazirla(alan, yer, dist=7000, kucuk=(3000,), tekrar=2):
+    """Bütün açık veriyi en geniş alan için bir kez indirir, küçük alanları ondan keser, denetler → durum tablosu.
+
+    Yarıda kesilirse yeniden çalıştırın: inmiş olanlar atlanır, yalnız eksikler denenir.
+    """
+    import time as _t
+    is_ = [(k, lambda D, k=k: getir(alan, yer, D, k)) for k in ("bina", "yol", "su", "akarsu", "okul", "saglik", "yesil", "ibadet", "sanayi")]
+    is_ = [("dem", lambda D: dem(alan, yer, D))] + is_ + [("nufus", lambda D: nufus(alan, yer, D)), ("yerlesim_yili", lambda D: yerlesim_yili(alan, yer, D)),
+                                                          ("gedtm30", lambda D: arazi_modeli(alan, yer, D))]
+    kalan = {}
+    for D in [dist] + sorted((q for q in kucuk if q < dist), reverse=True):
+        for ad, f in is_:
+            yol = _vy(alan, D, ad, "tif" if ad in ("dem", "nufus", "yerlesim_yili", "gedtm30") else "geojson")
+            hata = None
+            for t in range(tekrar):
+                if os.path.exists(yol + ".yok") or (os.path.exists(yol) and _saglam(yol)):
+                    hata = None
+                    break
+                try:
+                    f(D)
+                    hata = None if os.path.exists(yol) or os.path.exists(yol + ".yok") else "indirilemedi"
+                except Exception as ex:
+                    hata = f"{type(ex).__name__}: {str(ex)[:80]}"
+                if hata is None:
+                    break
+                _t.sleep(5 * (t + 1) if t + 1 < tekrar else 0)
+            if hata:
+                kalan[f"{ad} ({D} m)"] = hata
+    if kalan:
+        print("\n⚠ İndirilemeyenler (aynı komutu sonra yeniden çalıştırın; inenler tekrar inmez):")
+        for a, h in kalan.items():
+            print(f"  {a}: {h}")
+    print()
+    return veri_durumu(alan, yer, dist)
+
+
 def denetim(ag=True):
     """Paketler, Drive kökü ve veri uç noktaları → DataFrame (Başlat'tan sonra bir kez çalıştırın)."""
     import importlib

@@ -1,5 +1,12 @@
 # Sürümler
 
+## 0.40.0 — sağlam veri katmanı
+- `veri_hazirla(alan, yer)`: bütün açık veriyi en geniş alan için bir kez indirir, küçük alanları ondan keser. Yarıda kesilirse yeniden çalıştırmak yeter.
+- `veri_durumu(alan, yer, dist)`: hazır, boş, eksik, bozuk; etkilenen analiz ve resmî verinin nereden alınacağı. Bina haritasının tamlığını uyduyla ölçer.
+- `resmi_deger(alan, Ss=...)`: AFAD değeri bir kez yazılır, deprem hesabı kendiliğinden kullanır; olağan dışı değer reddedilir.
+- Meşgul Overpass sunucusunda sonsuz bekleme kalktı, sıradaki sunucuya geçilir. "Kayıt yok" ile "indirilemedi" ayrıldı.
+- Dosyalar önce geçici ada yazılır; bozuk önbellek silinmeden kenara alınır ve yeniden iner.
+
 ## 0.39.0 — analiz haritaları ve hız
 - `analiz_paftasi`: bütün analiz haritaları ortak paftada. Kabartma dokusu, su, yol ve bina altlığı; başlık, lejant, renk ölçeği, ölçek çubuğu, kuzey, kaynak.
 - `kalite("ekran" | "yuksek" | "baski")`: varsayılan posterler 2160 px, analiz haritaları 2838 px; baskıda PDF de yazılır.

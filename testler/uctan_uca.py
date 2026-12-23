@@ -357,6 +357,7 @@ ADIMLAR += [
     ("vaka_verisi", lambda: _vaka_verisi()),
     ("arazi_modeli_ve_sinama", lambda: _arazi_sinama()),
     ("onbellek_kesme", lambda: _onbellek_kesme()),
+    ("veri_katmani", lambda: _veri_katmani()),
     ("derlenmis_cekirdek", lambda: _derlenmis_cekirdek()),
     ("bellek_ve_kalite", lambda: _bellek()),
     ("bina_yasi", lambda: _bina_yasi()),
@@ -672,6 +673,73 @@ def _arazi_sinama():
     e_ = ka._esik_yuksekligi(z_, zf_, hd_, dr_, z_)
     ok = np.isfinite(e_[1, 10:14])
     assert (~ok | (e_[1, 10:14] > 3)).all(), e_[1, 10:14]
+
+
+def _veri_katmani():
+    """Meşgul sunucu, boş alan, yarım yazma, bozuk dosya, resmî değer, yükseklik kesme."""
+    from osmnx import _overpass as op
+    from osmnx._errors import InsufficientResponseError
+    say = []
+    def mesgul():
+        say.append(ka.ox.settings.overpass_url)
+        if len(say) < 3:
+            op.time.sleep(55)                            # osmnx'in meşgul sunucudaki davranışı
+        return "tamam"
+    assert ka._indir(mesgul) == "tamam" and len(set(say)) == 3 and not isinstance(op.time, ka._KisaBekleme)
+    def bos():
+        raise InsufficientResponseError("No matching features. Check query location, tags, and log.")
+    try:
+        ka._indir(bos)
+        raise AssertionError("boş alan hata sayılmadı")
+    except ka.VeriYok:
+        pass
+    a_ = "katmandenemesi"
+    eski = ka._indir
+    ka._indir = lambda f, tur=2: (_ for _ in ()).throw(ka.VeriYok("yok"))
+    try:
+        assert len(ka.getir(a_, Y, 900, "okul")) == 0 and os.path.exists(ka._vy(a_, 900, "okul") + ".yok")
+        ka._indir = lambda f, tur=2: (_ for _ in ()).throw(AssertionError("yeniden soruldu"))
+        assert len(ka.getir(a_, Y, 900, "okul")) == 0
+        # bozuk dosya: kenara alınır, yeniden indirilir
+        f = ka._vy(a_, 900, "bina")
+        open(f, "w").write('{"type": "FeatureCollection", "features": [{"type"')
+        g_ = gpd.GeoDataFrame({"building": ["yes"], "name": [None]}, geometry=[Point(Y[1], Y[0]).buffer(1e-4)], crs=4326)
+        ka._indir = lambda f, tur=2: g_
+        assert len(ka.getir(a_, Y, 900, "bina")) == 1 and os.path.exists(f + ".bozuk")
+    finally:
+        ka._indir = eski
+    # yarıda kesilen yazma eski dosyayı bozmaz
+    f = ka._vy(a_, 900, "x", "txt")
+    open(f, "w").write("eski")
+    def yarim(g):
+        open(g, "w").write("yarı")
+        raise KeyboardInterrupt
+    try:
+        ka._guvenli_yaz(f, yarim)
+    except KeyboardInterrupt:
+        pass
+    assert open(f).read() == "eski" and not [q for q in os.listdir(os.path.dirname(f)) if "yaziliyor" in q]
+    # yükseklik modeli genişten kesilir; değerler aynı kalır
+    z_ = np.arange(300 * 300, dtype="float32").reshape(300, 300)
+    ka._raster_yaz(ka._vy(a_, 3900, "dem", "tif"), z_, from_origin(cx - 4500, cy + 4500, 30, 30), utm)
+    k_, kt, _ = ka.dem(a_, Y, 900)
+    c_, r_ = round((kt.c - (cx - 4500)) / 30), round(((cy + 4500) - kt.f) / 30)
+    assert np.array_equal(k_, z_[r_:r_ + k_.shape[0], c_:c_ + k_.shape[1]]) and k_.shape[0] * 30 > 1900
+    # resmî değer
+    ka.resmi_deger(A, Ss=0.41)
+    s_ = io.StringIO()
+    with contextlib.redirect_stdout(s_):
+        ka.deprem_hasar(A, Y, R, yas=False, onizleme=False)
+        t_ = ka.veri_durumu(A, Y, R)
+    assert "Ss = 0.41" in s_.getvalue() and "AFAD değeri girilmedi" not in s_.getvalue()
+    assert t_.set_index("veri").loc["bina", "durum"] == "hazır" and t_.set_index("veri").loc["Ss (DD-2)", "durum"] == "hazır"
+    os.remove(f"{ka.VERI}/{A}/{A}_resmi.json")
+    for kotu in (41, "0,41"):
+        try:
+            ka.resmi_deger(A, Ss=kotu)
+            raise AssertionError("hatalı Ss kabul edildi")
+        except ValueError:
+            pass
 
 
 def _derlenmis_cekirdek():
