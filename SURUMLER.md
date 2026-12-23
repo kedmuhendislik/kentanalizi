@@ -1,5 +1,8 @@
 # Sürümler
 
+## 0.40.1 — verinin kökeni
+- Durum tablosu sondaj ve laboratuvar dosyasının kimden geldiğini söyler: doldurulmamış şablon veri sayılmaz, yayımlanmış tez verisi resmî rapor sayılmaz.
+
 ## 0.40.0 — sağlam veri katmanı
 - `veri_hazirla(alan, yer)`: bütün açık veriyi en geniş alan için bir kez indirir, küçük alanları ondan keser. Yarıda kesilirse yeniden çalıştırmak yeter.
 - `veri_durumu(alan, yer, dist)`: hazır, boş, eksik, bozuk; etkilenen analiz ve resmî verinin nereden alınacağı. Bina haritasının tamlığını uyduyla ölçer.

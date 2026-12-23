@@ -708,6 +708,15 @@ def _veri_katmani():
         assert len(ka.getir(a_, Y, 900, "bina")) == 1 and os.path.exists(f + ".bozuk")
     finally:
         ka._indir = eski
+    # sondaj dosyasının kökeni: şablon veri sayılmaz, yayımlanmış veri resmî sayılmaz
+    ka.sondaj_sablon("kokensablon"), ka.lab_sablon("kokensablon")
+    ka.vaka_verisi_yukle("kokenyayin", Y)
+    for ek in ("sondaj.csv", "lab.csv"):
+        assert ka._kuyu_kokeni("kokensablon", ek, Y)[0] == "ŞABLON" and ka._kuyu_kokeni("kokenyayin", ek, Y)[0] == "yayın"
+    f = f"{ka.VERI}/kokenyayin/kokenyayin_sondaj.csv"
+    t_ = pd.read_csv(f, encoding="utf-8-sig")
+    pd.concat([t_, t_.iloc[[0]].assign(kuyu="K-1", N=31)]).to_csv(f, index=False, encoding="utf-8-sig")
+    assert ka._kuyu_kokeni("kokenyayin", "sondaj.csv", Y)[0] == "hazır"
     # yarıda kesilen yazma eski dosyayı bozmaz
     f = ka._vy(a_, 900, "x", "txt")
     open(f, "w").write("eski")

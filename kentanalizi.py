@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.40.0"
+SURUM = "0.40.1"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -8293,8 +8293,8 @@ RESMI_VERI = {                                           # ad: (dosya eki, neyi 
     "Ss (DD-2)": ("resmi.json", "deprem hasarı", "tdth.afad.gov.tr → DD-2 → Ss; ka.resmi_deger(alan, Ss=...)"),
     "DSİ taşkın sınırı": ("dsi_taskin.geojson", "taşkın ve uygunluk", "DSİ Bölge Müdürlüğü'ne resmî yazıyla başvuru"),
     "onaylı etüt haritası": ("etut.geojson", "yerleşime uygunluk", "belediye ya da Çevre ve Şehircilik İl Müdürlüğü"),
-    "sondaj ve SPT": ("sondaj.csv", "zemin, sıvılaşma, yeraltı suyu", "zemin etüt raporları; ka.sondaj_sablonu(alan)"),
-    "laboratuvar": ("lab.csv", "şişme potansiyeli", "zemin etüt raporları"),
+    "sondaj ve SPT": ("sondaj.csv", "zemin, sıvılaşma, yeraltı suyu", "zemin etüt raporları; ka.sondaj_sablon(alan)"),
+    "laboratuvar": ("lab.csv", "şişme potansiyeli", "zemin etüt raporları; ka.lab_sablon(alan)"),
     "yıllık en büyük yağış": ("yagis_yillik.csv", "taşkın debisi", "MGM Bölge Müdürlüğü; yil, mm sütunları")}
 _VERI_ANALIZ = {"bina": "bütün analizler", "yol": "erişim, posterler", "su": "taşkın, posterler", "akarsu": "taşkın", "okul": "hizmete erişim", "saglik": "hizmete erişim",
                 "yesil": "hizmete erişim, posterler", "ibadet": "hizmete erişim", "sanayi": "posterler", "dem": "taşkın, zemin, kabartma", "nufus": "etkilenen kişi",
@@ -8330,6 +8330,40 @@ def _osm_tamlik(alan, yer, dist):
     return float(np.isfinite(d).mean())
 
 
+def _kuyu_kokeni(alan, ek, yer):
+    """Sondaj/laboratuvar dosyası kimin verisi? → (durum, kayıt sayısı, not). Şablonun örnek satırları veri sayılmaz."""
+    try:
+        t = pd.read_csv(f"{VERI}/{alan}/{alan}_{ek}", encoding="utf-8-sig")
+        n = len(t)
+        z = pd.to_numeric(t["derinlik_m"], errors="coerce")
+        kim = list(zip(t["kuyu"].astype(str), z.round(2)))
+        if ek == "sondaj.csv":
+            deger = list(zip(kim, pd.to_numeric(t["N"], errors="coerce")))
+            ornek = [(("SK-1", 1.5), 12), (("SK-1", 3.0), 16), (("SK-1", 7.5), 9)]
+        else:
+            deger = list(zip(kim, pd.to_numeric(t["LL"], errors="coerce")))
+            ornek = [((f"SK-{i + 1}", 3.0), v) for i, v in enumerate([42.7, 49.7, 37.0, 51.8, 47.2, 32.2])]
+    except Exception as ex:
+        return "BOZUK", "", f"okunamadı ({type(ex).__name__}); dosyayı düzeltin"
+    if not n:
+        return "yok", "", "dosya boş"
+    k = sum(q in ornek for q in deger)
+    if k == n:
+        return "ŞABLON", n, "örnek satırlar duruyor; kendi verinizi girin"
+    if k == len(ornek):
+        return "ŞABLON", n, f"{k} örnek satır verinin içinde kalmış; silin"
+    kuyu = t["kuyu"].nunique()
+    s_ = (vaka(yer) or {}).get("sondaj")
+    if s_:
+        yayim = {((q[0], q[1]), q[2]) for q in s_["spt"]} if ek == "sondaj.csv" else {((q[0], q[1]), q[3]) for q in s_["lab"]}
+        m = sum(q in yayim for q in deger)
+        if m == n:
+            return "yayın", n, f"{kuyu} kuyu, {s_['kaynak']}; resmî rapor değil"
+        if m:
+            return "hazır", n, f"{kuyu} kuyu; {m} kayıt yayından ({s_['kaynak']})"
+    return "hazır", n, f"{kuyu} kuyu"
+
+
 def veri_durumu(alan, yer, dist, yaz=True):
     """Alanın bütün verisi tek tabloda: hazır, boş, eksik ya da bozuk; hangi analizi etkilediği ve resmî verinin nereden alınacağı → DataFrame."""
     sat = []
@@ -8354,10 +8388,14 @@ def veri_durumu(alan, yer, dist, yaz=True):
         var = os.path.exists(yol) and (ek != "resmi.json" or "Ss" in resmi_deger(alan))
         sat.append({"veri": ad, "tur": "resmî veri", "durum": "hazır" if var else "yok", "kayit": "", "tarih": f"{pd.Timestamp(os.path.getmtime(yol), unit='s'):%Y-%m-%d}" if var else "",
                     "etkiledigi": etki, "not": "" if var else nereden})
+        if var and ek in ("sondaj.csv", "lab.csv"):
+            sat[-1]["durum"], sat[-1]["kayit"], sat[-1]["not"] = _kuyu_kokeni(alan, ek, yer)
     t = pd.DataFrame(sat)
     if yaz:
         print(t.to_string(index=False))
-        ek_ = t[t["durum"].isin(["EKSİK", "BOZUK"])]["veri"].tolist()
+        ek_ = t[t["durum"].isin(["EKSİK", "BOZUK"]) & (t["tur"] == "açık veri")]["veri"].tolist()
+        for q in t[(t["tur"] == "resmî veri") & t["durum"].isin(["ŞABLON", "BOZUK"])].itertuples():
+            print(f"⚠ {q.veri}: {t.loc[q.Index, 'not']}")
         print("\nAçık veri tam." if not ek_ else "\n⚠ Eksik açık veri: " + ", ".join(ek_) + " → ka.veri_hazirla")
         try:
             tm = _osm_tamlik(alan, yer, dist)
@@ -8365,7 +8403,7 @@ def veri_durumu(alan, yer, dist, yaz=True):
                   (". ⚠ Eksik; bina sayısına dayanan sonuçlar düşük çıkar." if tm < 0.8 else "."))
         except Exception:
             pass
-        rz = t[(t["tur"] == "resmî veri") & (t["durum"] == "yok")]
+        rz = t[(t["tur"] == "resmî veri") & t["durum"].isin(["yok", "yayın", "ŞABLON", "BOZUK"])]
         if len(rz):
             print("Resmî veri gelirse iyileşecekler: " + "; ".join(f"{q.etkiledigi} ({q.veri})" for q in rz.itertuples()))
     return t
