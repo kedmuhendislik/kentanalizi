@@ -737,6 +737,35 @@ def _bina_yasi():
         yaz_([1, 1, 1, 0, 0, 0])
         assert ka.yas_sinama(A, Y, R, kayit=ky)[0] is False
         os.remove(km)
+        # kent büyümesi: batı 1985, doğu 2012; doğudaki şerit taşkında → yeni büyümenin payı elle hesaplananla aynı
+        k_ = ka.yerlesim_yili(A, Y, R)
+        z_, gx_, gy_, rs_ = ka._dem_kare(A, Y, R)
+        gt_ = from_origin(gx_, gy_, rs_, rs_)
+        gv = np.zeros(z_.shape, "float32")
+        xs_ = gx_ + (np.arange(z_.shape[1]) + 0.5) * rs_
+        gv[:, (xs_ > cx + 300) & (xs_ < cx + 600)] = 3
+        fg = ka._vy(A, R, "taskinguven_500doygun", "tif")
+        ka._raster_yaz(fg, gv, gt_, utm)
+        eski_s = ka.yas_sinama
+        ka.yas_sinama = lambda *a, **q: (False, None)
+        try:
+            ka.kent_buyumesi(A, Y, R, onizleme=False)
+            raise AssertionError("sınamayı geçmeyen veriyle hesap yapıldı")
+        except RuntimeError:
+            pass
+        ka.yas_sinama = lambda *a, **q: (True, None)
+        try:
+            bt, bs, _ = ka.kent_buyumesi(A, Y, R, onizleme=False)
+        finally:
+            ka.yas_sinama = eski_s
+        w0, w1 = bt.set_index("donem").loc["1985 ve öncesi"], bt.set_index("donem").loc["2011–2015"]
+        assert w0["taskin_guclu_%"] == 0 and 17 < w1["taskin_guclu_%"] < 23             # 300 m / 1500 m
+        assert w1["yon"].startswith("doğu") and abs(bs["taskin_guclu"].iloc[-1] - 1) < 0.1      # doğudaki bütün boş yer doldu: seçicilik 1
+        assert abs(bt["alan_ha"].sum() - np.isfinite(k_.dizi).sum() * 0.09) < 2
+        for p in ka.BUYUME_PALET:
+            y_ = ka.buyume_poster(A, Y, R, palet=p, onizleme=False)
+            assert "yayilis_1985" in open(y_ + ".svg", encoding="utf-8").read()
+        os.remove(fg)
     finally:
         ka._stac_oku, ka._ghsl_bul, requests.get = eski
         yv = ka._vy(A, R, "yerlesim_yili", "tif")

@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.35.0"
+SURUM = "0.36.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -5792,6 +5792,135 @@ def taskin_harita(kat, kollar=None):
     return m
 
 
+# ================================================================ KENT NEREYE BÜYÜDÜ?
+# Seçicilik = (dönemde yerleşime açılan alandaki pay) / (dönem başında boş duran alandaki pay). 1'den büyükse büyüme o koşula
+# yönelmiş, küçükse kaçınmış demektir. Payda kentin yakın çevresidir: dönem sonu yerleşimine BUYUME_CEVRE'den yakın boş yer.
+BUYUME_CEVRE = 1000.0      # m; kabul. Uzak dağ yamacı ya da ova "seçenek" sayılmasın diye
+BUYUME_KOSUL = {"taskin_guclu": "ana dere taşkını (güçlü)", "taskin_ana": "ana dere taşkını (güçlü + olası)",
+                "yan_dere": "yan dere uyarısı", "zayif_zemin": "ZD ya da daha zayıf zemin (tahmin)", "dik": "eğim ≥ 15°"}
+BUYUME_NOT = ("Bugünkü tehlike haritaları geçmişe uygulanır: kanal, dolgu ve yağmursuyu hattı sonradan yapılmış olabilir. Zemin sınıfı topoğrafyadan "
+              "tahmindir. Nüfus bugünkü nüfustur. Seçicilik ilişkiyi gösterir, nedeni göstermez; tapu, imar ve gecekondu süreci veride yoktur.")
+YONLER = ("doğu", "kuzeydoğu", "kuzey", "kuzeybatı", "batı", "güneybatı", "güney", "güneydoğu")
+
+
+def _izgaraya(a, tr, k):
+    """Aynı koordinat sistemindeki rasteri k Katman'ının hücre merkezlerinde okur (en yakın komşu)."""
+    H, W = k.dizi.shape
+    X, Y = np.meshgrid(k.transform.c + (np.arange(W) + 0.5) * k.transform.a, k.transform.f + (np.arange(H) + 0.5) * k.transform.e)
+    return _ornekle(Katman("a", a, tr, k.crs), X.ravel(), Y.ravel(), "nearest").reshape(H, W)
+
+
+def kent_buyumesi(alan, yer, dist, onizleme=True):
+    """Kent nereye büyüdü? Yerleşim yılını taşkın, zemin, eğim ve nüfusla birleştirir → (dönem tablosu, seçicilik tablosu, Katman).
+
+    Kent kaydı varsa önce yas_sinama yapılır; geçmezse hesap durur. Taşkın güven haritası yoksa üretilir (uzun sürebilir).
+    """
+    from scipy.ndimage import distance_transform_edt
+    with _ctx.redirect_stdout(_io.StringIO()):
+        gecti, _ = yas_sinama(alan, yer)
+    if gecti is False:
+        raise RuntimeError("Tarihleme verisi bu kentte sınamayı geçmedi; büyüme yorumu yapılmaz (ka.yas_sinama).")
+    k = yerlesim_yili(alan, yer, dist)
+    dn, a_ha = _donem(k.dizi), k.transform.a ** 2 / 1e4
+    if not (dn > 1).any():
+        raise RuntimeError("Bu karede 1985 sonrası yeni yerleşim yok.")
+    gy_ = _vy(alan, dist, "taskinguven_500doygun", "tif")
+    if not os.path.exists(gy_):
+        with _ctx.redirect_stdout(_io.StringIO()):
+            taskin_guven(alan, yer, dist, onizleme=False)
+    g, gt, _, _ = _raster_oku(gy_)
+    g = np.nan_to_num(_izgaraya(g, gt, k))
+    v, vt, _, _ = _vs30_raster(alan, yer, dist)
+    vs = _izgaraya(v, vt, k)
+    dk = _dem_kare(alan, yer, dist)
+    from rasterio.transform import from_origin
+    eg = _izgaraya(egim(np.nan_to_num(dk[0], nan=float(np.nanmean(dk[0]))), dk[3]), from_origin(dk[1], dk[2], dk[3], dk[3]), k)
+    kosul = {"taskin_guclu": g >= 3, "taskin_ana": g >= 2, "yan_dere": g == 1, "zayif_zemin": vs <= 360, "dik": eg >= 15}
+    H, W = dn.shape
+    X = k.transform.c + (np.arange(W) + 0.5) * k.transform.a
+    Y = k.transform.f + (np.arange(H) + 0.5) * k.transform.e
+    X, Y = np.meshgrid(X, Y)
+    cek = dn == 1 if (dn == 1).sum() >= 50 else dn > 0
+    mx, my = X[cek].mean(), Y[cek].mean()                # 1985 yerleşiminin ağırlık merkezi
+    yon = np.round(np.degrees(np.arctan2(Y - my, X - mx)) / 45).astype(int) % 8
+    uz = np.hypot(X - mx, Y - my) / 1000
+    try:                                                 # bugünkü nüfus, oturduğu yerin dönemine göre
+        import rasterio
+        na, ntr, _ = nufus(alan, yer, dist)
+        with rasterio.open(_vy(alan, dist, "nufus", "tif")) as d_:
+            ncrs = d_.crs
+        q = _raster_noktalar(np.where(na > 0, na, np.nan), ntr, ncrs, "kisi").to_crs(k.crs)
+        nd = _donem(_yil_nokta(k, q.geometry.x, q.geometry.y, en_cok=75))
+        nk = {n: _ornekle(Katman("m", m_.astype("float32"), k.transform, k.crs), q.geometry.x, q.geometry.y, "nearest") > 0.5 for n, m_ in kosul.items()}
+        kisi = q["kisi"].to_numpy()
+    except Exception as ex:
+        print(f"⚠ Nüfus katılamadı ({type(ex).__name__}).")
+        kisi = None
+    ilk = {1: 1985, 2: 1986, 3: 1991, 4: 2001, 5: 2011}
+    sat, sec = [], []
+    for d in YAS_DONEM:
+        m = dn == d
+        if not m.any():
+            continue
+        st = {"donem": YAS_DONEM[d], "alan_ha": round(m.sum() * a_ha, 0),
+              "ha_yil": round(m.sum() * a_ha / (YAS_SINIR[d - 1] - ilk[d] + 1), 0) if d > 1 else np.nan, "uzaklik_km": round(float(np.median(uz[m])), 1)}
+        if d > 1:
+            say = np.bincount(yon[m], minlength=8)
+            iki = np.argsort(say)[::-1][:2]
+            st["yon"] = ", ".join(f"{YONLER[i]} %{100 * say[i] / m.sum():.0f}" for i in iki)
+        for n, c in kosul.items():
+            st[f"{n}_%"] = round(100 * float(c[m].mean()), 1)
+        if kisi is not None:
+            st["nufus"] = int(kisi[nd == d].sum().round(-2))
+            st["nufus_taskin_ana"] = int(kisi[(nd == d) & nk["taskin_ana"]].sum().round(-1))
+        sat.append(st)
+        if d > 1:
+            once = (dn > 0) & (dn < d)
+            sonra = once | m
+            bos = ~once & (distance_transform_edt(~sonra, sampling=k.transform.a) <= BUYUME_CEVRE)
+            ss = {"donem": YAS_DONEM[d], "secenek_ha": round(bos.sum() * a_ha, 0)}
+            for n, c in kosul.items():
+                pb, pm = float(c[bos].mean()), float(c[m].mean())
+                ss[n] = round(pm / pb, 2) if c[bos].sum() * a_ha >= 5 else np.nan      # 5 ha'dan az seçenekte oran anlamsız
+            sec.append(ss)
+    t, sc = pd.DataFrame(sat), pd.DataFrame(sec)
+    print("Dönem dönem yerleşime açılan yer:")
+    print(t.to_string(index=False))
+    print("\nSeçicilik (1: rastgele, > 1: büyüme oraya yönelmiş, < 1: kaçınmış; boş: 5 ha'dan az seçenek):")
+    print(sc.to_string(index=False))
+    print("  " + " · ".join(f"{n}: {a_}" for n, a_ in BUYUME_KOSUL.items()))
+    yeni, eski = dn > 1, dn == 1
+    for n in ("taskin_ana", "zayif_zemin"):
+        c = kosul[n]
+        if eski.any():
+            print(f"{BUYUME_KOSUL[n]}: 1985 yerleşiminin %{100 * c[eski].mean():.1f}'i, sonradan açılan yerin %{100 * c[yeni].mean():.1f}'i "
+                  f"({(c & yeni).sum() * a_ha:.0f} ha)")
+    if gecti is None:
+        print("⚠ Bu kent için bağımsız kayıt yok; tarihleme sınanmadı.")
+    print("⚠", YAS_NOT)
+    print("⚠", BUYUME_NOT)
+    kok = f"{alan}_{dist}_buyume"
+    t.to_csv(f"{_ck(alan, 'tablo')}/{kok}.csv", index=False, encoding="utf-8-sig")
+    sc.to_csv(f"{_ck(alan, 'tablo')}/{kok}_secicilik.csv", index=False, encoding="utf-8-sig")
+    fig = Figure(figsize=(6.6, 5.8), facecolor="white")
+    ax = fig.add_axes([0.01, 0.02, 0.78, 0.96])
+    from matplotlib.colors import ListedColormap
+    from matplotlib.patches import Patch
+    uzam = (k.transform.c, k.transform.c + W * k.transform.a, k.transform.f + H * k.transform.e, k.transform.f)
+    ax.imshow(np.ma.masked_equal(dn, 0), extent=uzam, cmap=ListedColormap([YAS_RENK[i] for i in range(1, 6)]), vmin=0.5, vmax=5.5, interpolation="nearest")
+    if kosul["taskin_ana"].any():
+        ax.contour(X, Y, kosul["taskin_ana"].astype(float), levels=[0.5], colors="#0b4f8a", linewidths=0.9)
+    ax.set_axis_off()
+    from matplotlib.lines import Line2D
+    fig.legend(handles=[Patch(color=YAS_RENK[i], label=a_) for i, a_ in YAS_DONEM.items()] + [Line2D([], [], color="#0b4f8a", label="ana dere taşkını")],
+               loc="center right", fontsize=7.5, frameon=False)
+    hedef = f"{_ck(alan, 'raster')}/{kok}.png"
+    fig.savefig(hedef, dpi=170)
+    if onizleme:
+        _onizle(hedef)
+    return t, sc, k
+
+
 # ================================================================ SONDAJ YERİ ÖNERİSİ
 # Yöntem: ağırlıklı kapsama. Hücre ağırlığı = nüfus × tehlike göstergesi. Bir sondajın d uzaklıktaki hücrede giderdiği
 # belirsizlik payı ρ²(d) = exp(−6d/L): üstel korelasyonda tek veriyle basit krigingin varyans azalması (L: etkin menzil).
@@ -7940,6 +8069,57 @@ def yas_poster(alan, yer, dist, palet="tortu", format="ig", onizleme=True):
     ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_yas_{palet}_{format}"
     _kaydet(fig, ad, p["zemin"], onizleme)
     print(f"Bina yaşı posteri: {ad}.svg | .pdf | .png")
+    return ad
+
+
+BUYUME_PALET = {
+    "halka": {"zemin": "#f1ece1", "yol": "#ffffff", "atif": "#7a6f60", "ilk": "#2a1a14", "son": "#e7cfa6", "su": "#1f6f86"},
+    "kor": {"zemin": "#14110f", "yol": "#0d0b0a", "atif": "#8d8070", "ilk": "#ffe9bd", "son": "#4a1d1a", "su": "#3ba3ac"}}
+
+
+def buyume_poster(alan, yer, dist, palet="halka", format="ig", adim=2, onizleme=True):
+    """Büyüme halkaları posteri: kentin 1985–2015 yayılışı ağaç halkaları gibi üst üste (yazısız); ana dere taşkını varsa ince çizgiyle."""
+    from scipy.ndimage import zoom, gaussian_filter
+    from matplotlib.colors import LinearSegmentedColormap
+    p = BUYUME_PALET[palet]
+    k = yerlesim_yili(alan, yer, dist)
+    fig, ax, _p, crs, olcek = _tuval(yer, dist, format, p["zemin"])
+    f = max(int(round(1400 / max(k.dizi.shape))), 1)   # eğriler zaten yumuşak; büyük ızgara belleği taşırıyor
+    H, W = (n * f for n in k.dizi.shape)
+    X = k.transform.c + (np.arange(W) + 0.5) * k.transform.a / f
+    Y = k.transform.f + (np.arange(H) + 0.5) * k.transform.e / f
+    cm = LinearSegmentedColormap.from_list("b", [p["ilk"], p["son"]])
+    yil = list(range(2015, 1984, -adim))
+    for i, y in enumerate(yil):                          # en yeni altta, en eski üstte
+        m = gaussian_filter(zoom((k.dizi <= y).astype("float32"), f, order=1, grid_mode=True, mode="nearest"), 1.1 * f)
+        if m.max() < 0.45:
+            continue
+        renk = cm((y - 1985) / 30)
+        c = ax.contourf(X, Y, m, levels=[0.45, 2], colors=[renk], zorder=2 + i * 0.05)
+        c.set_gid(f"yayilis_{y}")
+        ax.contour(X, Y, m, levels=[0.45], colors=[p["zemin"]], linewidths=0.22 * olcek, zorder=2.02 + i * 0.05)
+    yol = getir(alan, yer, dist, "yol")
+    if len(yol):
+        yol = yol[yol.geom_type.isin(["LineString", "MultiLineString"])].to_crs(crs)
+        from matplotlib.collections import LineCollection as _LC
+        ana = [(np.asarray(q.coords), w_) for g, w_ in zip(yol.geometry, np.broadcast_to(_yol_genislik(yol, olcek), len(yol)))
+               if w_ >= 0.85 * olcek for q in getattr(g, "geoms", [g])]
+        if ana:
+            lc = _LC([a for a, _ in ana], colors=p["yol"], linewidths=[0.45 * w_ for _, w_ in ana], zorder=5)
+            lc.set_gid("yollar")
+            ax.add_collection(lc)
+    gy_ = _vy(alan, dist, "taskinguven_500doygun", "tif")
+    if os.path.exists(gy_):
+        g, gt, _, _ = _raster_oku(gy_)
+        d = gaussian_filter(zoom((g >= 2).astype("float32"), 4, order=1, grid_mode=True, mode="nearest"), 3)
+        gx, gyy = gt.c + (np.arange(d.shape[1]) + 0.5) * gt.a / 4, gt.f + (np.arange(d.shape[0]) + 0.5) * gt.e / 4
+        if d.max() > 0.5:
+            c = ax.contour(gx, gyy, d, levels=[0.5], colors=p["su"], linewidths=0.9 * olcek, zorder=6)
+            c.set_gid("taskin")
+    _atif_yaz(fig, ATIF + " · " + WSF_ATIF, p["atif"], olcek)
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_buyume_{palet}_{format}"
+    _kaydet(fig, ad, p["zemin"], onizleme)
+    print(f"Büyüme posteri: {ad}.svg | .pdf | .png")
     return ad
 
 

@@ -1,5 +1,11 @@
 # Sürümler
 
+## 0.36.0 — kent nereye büyüdü?
+- WSF Evolution Batman'da sınamayı geçti: 1985 alanı 1.074 ha (yayın 1.033), alan oranı 0,34 (yayın 0,37), mahalle sırası 0,78 (eşik 0,75; sınıra yakın).
+- `kent_buyumesi`: her dönemde yerleşime açılan yerin taşkın, zemin ve eğim payı, yönü, bugünkü nüfusu ve seçiciliği (kent o koşula yönelmiş mi,
+  kaçınmış mı). Tarihleme sınamayı geçmezse hesap durur.
+- `buyume_poster`: büyüme halkaları, yazısız.
+
 ## 0.35.0 — taşkında güven düzeyi, tarihleme kaynağı değişti
 Batman çalıştırmasının sonucu: binasız arazi (GEDTM30) suyun yerini (çok hasarlı mahallelerde ρ 0,61 → 0,83), yüzey modeli miktarını daha iyi
 tutturdu. Çukur eşiği fark yaratmadı. Yan dereler eksik üç mahalleyi yakaladı, ama az hasarlı 7 mahallenin 5–6'sını da ıslattı.
