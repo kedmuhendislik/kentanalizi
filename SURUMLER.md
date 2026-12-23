@@ -1,5 +1,12 @@
 # Sürümler
 
+## 0.32.0 — taşkın derinliği düzeltmesi
+Gerçek Batman çalıştırması 2006 kıyasını tutturamadı (alan 0,75; bina 0,14; nüfus 0,13). Debi ve dere yeri doğruydu, yayılım dardı.
+- Ana dereler (havza ≥ 50 km²) yan derelerden bağımsız hesaplanır; suyu yan dere sınırlarını aşabilir.
+- Yüzey modelinden kentsel alandaki bina kabarıklığı ayıklanır; kentte pürüzlülük artar (0,10'a kadar, kabul).
+- Kapasitesi düşülen kanalın çukuru derinliğe ikinci kez sayılmaz. Olay kıyası "kanal tam açık–tıkalı" aralığıyla verilir.
+- Sentez ve uygunluk, hesap doğrulanana kadar debi hesabı ile dere yükselme senaryosunun elverişsizini kullanır.
+
 ## 0.31.0 — deprem hasar ön tahmini
 - `deprem_hasar(alan, yer, dist, Ss=…)`: zemin sınıfına göre yer ivmesi (TBDY), ivmeden şiddet, şiddetten stok hasar dağılımı.
   Sonuç 25–75 varsayım bileşiminin %10–%90 aralığıyla verilir; hücre sırasının kararlılığı ayrıca yazılır. Tek bina hükmü yoktur.

@@ -544,13 +544,26 @@ def _taskin():
         d_ + "_yagis_yillik.csv", index=False)
     olay = {"ad": "deneme", "debi": 60.0, "havza_km2": 30.0, "alan_ha": 50, "bina": 100, "nufus": 100, "kaynak": "test"}
     kat, kt, mt = ka.taskin(A, Y, R, havza_dist=6000, kanal={"kapasite": 0.0, "havza_km2": 1e9}, olay=olay, onizleme=False)
-    assert set(kat) == {"100normal", "100doygun", "500normal", "500doygun", "olay"}
+    assert set(kat) == {"100normal", "100doygun", "500normal", "500doygun", "olay", "olay_tikali"}
     ana = kt.iloc[0]
     assert ana["dere"] == "Deneme Deresi" and 25 < ana["havza_km2"] < 60 and not ana["havza_kesik"], ana
     assert ana["Q100_normal"] < ana["Q500_normal"] < ana["Q500_doygun"] and ana["Q100_normal"] < ana["Q100_doygun"]
     assert abs(ana["yatak_egimi"] - 0.006) < 0.0015, ana["yatak_egimi"]
     m_ = mt.set_index("senaryo")
     assert m_.loc["100normal", "alan_ha"] <= m_.loc["500doygun", "alan_ha"] and m_.loc["500doygun", "bina"] > 0
+    # bina ayıklama: eğimli düzlemde bloklar silinir, vadi ve kent dışı değişmez
+    yy, xx = np.mgrid[0:80, 0:80]
+    duz = 500 + 0.2 * xx + 0.0
+    kentli = np.zeros((80, 80), bool)
+    kentli[10:70, 10:70] = True
+    blok = duz + 9.0 * (kentli & (yy % 6 < 3) & (xx % 6 < 3))
+    ay = ka._bina_ayikla(blok, kentli)
+    assert np.abs((ay - duz)[20:60, 20:60]).max() < 1.0 and np.allclose(ay[:4], duz[:4]), np.abs((ay - duz)[20:60, 20:60]).max()
+    # ana dere, yan derelerin su toplama sınırını aşıp yayılır: ana_kol eşiği açıkken alan en az kapalıyken kadardır
+    k3, _, m3 = ka.taskin(A, Y, R, havza_dist=6000, ana_kol_km2=10.0, kanal={"kapasite": 0.0, "havza_km2": 1e9}, olay=olay, onizleme=False)
+    a1, a3 = (m.set_index("senaryo").loc["olay", "alan_ha"] for m in (mt, m3))
+    assert a3 >= 0.9 * a1, (a1, a3)
+    assert m3.set_index("senaryo").loc["olay_tikali", "alan_ha"] >= a3
     # su yalnız vadi tabanında; kanal kapasitesi düşülünce ana kol kurur
     k_ = kat["500doygun"]
     satir_y = k_.transform.f + (np.arange(k_.dizi.shape[0]) + 0.5) * k_.transform.e - cy

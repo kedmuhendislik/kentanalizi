@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.31.0"
+SURUM = "0.32.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -3272,14 +3272,15 @@ def _akis(zf, yon):
     return acc.reshape(H, W), hedef
 
 
-def _hand(z0, zf, hedef, drenaj):
+def _hand(z0, zf, hedef, drenaj, taban=None):
     """Her hücrenin akış yolu boyunca ulaştığı ilk drenaj hücresine göre yüksekliği (m)."""
     zr = z0.ravel().astype("float64")
+    tb = zr if taban is None else taban.ravel()          # taban: drenaj hücrelerinin başvuru kotu (ör. kanal şevi üstü)
     dz = np.full(zr.size, np.nan)
     dr_ = drenaj.ravel()
     for i in np.argsort(np.nan_to_num(zf.ravel(), nan=1e18), kind="stable"):
         if dr_[i]:
-            dz[i] = zr[i]
+            dz[i] = tb[i]
         else:
             h = hedef[i]
             if h >= 0:
@@ -4901,13 +4902,26 @@ def _havza_kirp(z, x0, y0, res, kutu, drenaj_km2):
             max((cc.min() - p_) * k, 0), min((cc.max() + 1 + p_) * k, z.shape[1]))
 
 
-def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, kanal=None, olay=None, drenaj_km2=1.0,
+def _bina_ayikla(z, kentsel):
+    """Yüzey modelinden bina kabarıklığını ayıklar: kentsel hücrelerde 210 m'lik gri açma, kenarlarda yumuşak geçiş."""
+    from scipy.ndimage import grey_opening, gaussian_filter
+    dolu = np.where(np.isfinite(z), z, np.nanmean(z))
+    if not kentsel.any():
+        return z.copy()
+    acik = gaussian_filter(grey_opening(dolu, size=(7, 7), mode="nearest"), 1.5, mode="nearest")
+    w = np.clip(gaussian_filter(kentsel.astype("float64"), 1.5) * 2, 0, 1)
+    return np.where(np.isfinite(z), (1 - w) * z + w * np.minimum(acik, dolu), np.nan)
+
+
+def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning_kent=0.10, ana_kol_km2=50.0, kanal=None, olay=None, drenaj_km2=1.0,
            havza_dist=30000, yak_m=5.0, onizleme=True):
     """Dere taşkın ön hesabı → (derinlik Katman'ları sözlüğü, kol tablosu GeoDataFrame, maruziyet tablosu).
 
     T            : tekerrür süreleri (yıl); her biri normal ve doygun ön nemle hesaplanır
     zemin_grubu  : SCS hidrolojik zemin grubu A/B/C/D (killi, az geçirimli: C–D)
-    manning      : kanal ve taşkın yatağı ortak pürüzlülüğü
+    manning      : kanal ve taşkın yatağı ortak pürüzlülüğü; yapılaşmış alanda manning_kent'e doğru artırılır (kabul)
+    ana_kol_km2  : havzası bundan büyük ana dereler yan derelerden bağımsız hesaplanır; böylece ana derenin suyu
+                   yan derelerin su toplama sınırlarını aşıp taşkın düzlüğüne yayılabilir
     kanal        : {"kapasite": m³/s, "havza_km2": bu havzadan büyük kollarda düşülür}; verilmezse vaka paketinden
     olay         : gözlenmiş taşkın {"debi", "havza_km2", ...}; hesap onunla kıyaslanır; verilmezse vaka paketinden
     havza_dist   : havza aranan yarıçap (m); kesilen havzalar işaretlenir ve hesaba katılmaz
@@ -4964,85 +4978,109 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, kanal=N
             u = uzy[i] + res * (1.41421356 if (h // W != i // W) and (h % W != i % W) else 1.0)
             if u > uzy[h]:
                 uzy[h], bas[h] = u, bas[i]
-    drenaj = acc * res * res / 1e6 >= drenaj_km2
-    kol, cikis, kuz = _kollar(drenaj, hedef, acc, res)
-    hand = _hand(z, zf, hedef, drenaj)
-    # her hücrenin boşaldığı kol
-    ait = kol.copy()
-    for i in np.argsort(np.nan_to_num(zf.ravel(), nan=1e18), kind="stable"):
-        if ait[i] < 0 and hedef[i] >= 0:
-            ait[i] = ait[hedef[i]]
+    from scipy.ndimage import median_filter
+    kentsel = (sinif == 50).reshape(z.shape)
+    zt = _bina_ayikla(z, kentsel)
+    A_km2 = acc * res * res / 1e6
+    taban = zt.copy()
+    if kanal:                                            # kapasitesi ayrıca düşülen kanalın çukuru derinliğe bir daha sayılmaz
+        m_ = A_km2 >= kanal["havza_km2"]
+        taban[m_] = np.maximum(zt, median_filter(np.where(np.isfinite(zt), zt, np.nanmean(zt)), size=3))[m_]
     # yalnız kareye değen kollar
     R_, C_ = np.divmod(np.arange(z.size), W)
     X, Y = x0 + (C_ + 0.5) * res, y0 - (R_ + 0.5) * res
     bx = kare.bounds
     ic = (X > bx[0]) & (X < bx[2]) & (Y > bx[1]) & (Y < bx[3])
-    ilgili = np.unique(ait[ic & (ait >= 0)])
-    gy, gx = np.gradient(np.where(np.isfinite(z), z, np.nanmean(z)), res)
+    gy, gx = np.gradient(np.where(np.isfinite(zt), zt, np.nanmean(zt)), res)
     bed = np.sqrt(1 + gx ** 2 + gy ** 2).ravel()
     hs = np.r_[np.arange(0, 3, 0.05), np.arange(3, 15.01, 0.25)]
     # yukarı akım komşusu (en büyük havzalı) — yatak eğimi için
     ust = np.full(z.size, -1, np.int64)
-    dix = np.nonzero(drenaj.ravel())[0]
+    dix = np.nonzero((A_km2 >= drenaj_km2).ravel())[0]
     af = acc.ravel()
     for i in dix[np.argsort(af[dix], kind="stable")]:
         if hedef[i] >= 0:
             ust[hedef[i]] = i
-    zr, hr = z.ravel(), hand.ravel()
+    zr, kr = zt.ravel(), kentsel.ravel()
     sen = [(t, nem) for t in T for nem in ("normal", "doygun")]
-    sirali = np.argsort(ait, kind="stable")
-    a_s = ait[sirali]
-    satir, su_h, geo = [], {q: {} for q in sen}, []
-    if olay:
-        su_h["olay"] = {}
+    satir, geo, ana_h = [], [], {}                       # ana_h: ana kol hücresi → senaryo derinlikleri
+    adlar = sen + (["olay", "olay_tikali"] if olay else [])
+    derin = {q: np.zeros(z.size) for q in adlar}
     from shapely.geometry import LineString
-    for k in ilgili:
-        o = cikis[k]
-        A, L = af[o] * res * res / 1e6, max(uzy[o], res)
-        S = max((bas[o] - zr[o]) / L, 1e-3)
-        CN = cnt[o] / af[o]
-        # yatak eğimi: kol çevresinde ±1,5 km akış yolu boyunca doğrusal uyum
-        yolu, j, u = [o], o, 0.0
-        while hedef[j] >= 0 and u < 1500:
-            j = hedef[j]
-            yolu.append(j)
-            u += res
-        geri, j, u = [], o, 0.0
-        while ust[j] >= 0 and u < 1500 + kuz[k]:
-            j = ust[j]
-            geri.append(j)
-            u += res
-        yolu = np.array(geri[::-1] + yolu)
-        if len(yolu) > 3:
-            adim = np.r_[0, np.cumsum(np.hypot(np.diff(X[yolu]), np.diff(Y[yolu])))]
-            Sy = max(-np.polyfit(adim, zr[yolu], 1)[0], 5e-4)
-        else:
-            Sy = 5e-4
-        h_ = sirali[np.searchsorted(a_s, k):np.searchsorted(a_s, k, side="right")]
-        hh = hr[h_]
-        iyi = np.isfinite(hh)
-        Qe = _anahtar_egrisi(hh[iyi], bed[h_][iyi], kuz[k], Sy, manning, res, hs)
-        kesik = bool(kn[o] > 0)
-        dus = kanal["kapasite"] if kanal and A >= kanal["havza_km2"] else 0.0
-        st = {"kol": int(k), "havza_km2": round(A, 1), "yol_km": round(L / 1000, 1), "cn": round(CN, 0), "yatak_egimi": round(Sy, 4),
-              "havza_kesik": kesik, "kanal_m3s": dus}
-        for t, nem in sen:
-            Q, Tc, D, akis = _tepe_debi(A, L, S, CN if nem == "normal" else _cn3(CN), yg["P"], t)
-            net = max(Q - dus, 0)
-            h = 0.0 if kesik else float(np.interp(net, Qe, hs)) if net > 0 else 0.0
-            su_h[(t, nem)][k] = h
-            st[f"Q{t}_{nem}"], st[f"h{t}_{nem}"] = round(Q, 1), round(h, 2)
-        st["tc_saat"] = round(Tc, 2)
-        if olay:
-            q_ = olay["debi"] * (A / olay["havza_km2"]) ** 0.6 - dus if A >= 0.5 * olay["havza_km2"] else 0
-            su_h["olay"][k] = float(np.interp(q_, Qe, hs)) if q_ > 0 and not kesik else 0.0
-        kh = np.nonzero(kol == k)[0]
-        kh = kh[np.argsort(af[kh])]
-        if hedef[o] >= 0:
-            kh = np.r_[kh, hedef[o]]
-        if len(kh) > 1:
-            satir.append(st)
-            geo.append(LineString(np.c_[X[kh], Y[kh]]))
+    seviye = ([ana_kol_km2] if (A_km2[ic.reshape(z.shape)] >= ana_kol_km2).any() and ana_kol_km2 > drenaj_km2 else []) + [drenaj_km2]
+    for esik in seviye:
+        yalniz_ana = esik != drenaj_km2                  # önce ana dereler, sonra bütün kollar
+        drenaj = A_km2 >= esik
+        kol, cikis, kuz = _kollar(drenaj, hedef, acc, res)
+        hr = _hand(zt, zf, hedef, drenaj, taban).ravel()
+        ait = kol.copy()                                 # her hücrenin boşaldığı kol
+        for i in np.argsort(np.nan_to_num(zf.ravel(), nan=1e18), kind="stable"):
+            if ait[i] < 0 and hedef[i] >= 0:
+                ait[i] = ait[hedef[i]]
+        sirali = np.argsort(ait, kind="stable")
+        a_s = ait[sirali]
+        su_h = {q: np.zeros(len(cikis) + 1) for q in adlar}
+        for k in np.unique(ait[ic & (ait >= 0)]):
+            o = cikis[k]
+            A, L = af[o] * res * res / 1e6, max(uzy[o], res)
+            S = max((bas[o] - zr[o]) / L, 1e-3)
+            CN = cnt[o] / af[o]
+            # yatak eğimi: kol çevresinde ±1,5 km akış yolu boyunca doğrusal uyum
+            yolu, j, u = [o], o, 0.0
+            while hedef[j] >= 0 and u < 1500:
+                j = hedef[j]
+                yolu.append(j)
+                u += res
+            geri, j, u = [], o, 0.0
+            while ust[j] >= 0 and u < 1500 + kuz[k]:
+                j = ust[j]
+                geri.append(j)
+                u += res
+            yolu = np.array(geri[::-1] + yolu)
+            if len(yolu) > 3:
+                adim = np.r_[0, np.cumsum(np.hypot(np.diff(X[yolu]), np.diff(Y[yolu])))]
+                Sy = max(-np.polyfit(adim, zr[yolu], 1)[0], 5e-4)
+            else:
+                Sy = 5e-4
+            h_ = sirali[np.searchsorted(a_s, k):np.searchsorted(a_s, k, side="right")]
+            hh = hr[h_]
+            iyi = np.isfinite(hh)
+            yakin = iyi & (hh < 3)
+            f_ = float(kr[h_][yakin].mean()) if yakin.any() else 0.0
+            n_ = manning * (1 - f_) + max(manning_kent, manning) * f_
+            Qe = _anahtar_egrisi(hh[iyi], bed[h_][iyi], kuz[k], Sy, n_, res, hs)
+            kesik = bool(kn[o] > 0)
+            dus = kanal["kapasite"] if kanal and A >= kanal["havza_km2"] else 0.0
+            st = {"kol": int(k), "havza_km2": round(A, 1), "yol_km": round(L / 1000, 1), "cn": round(CN, 0), "yatak_egimi": round(Sy, 4),
+                  "havza_kesik": kesik, "manning": round(n_, 3), "kanal_m3s": dus}
+            for t, nem in sen:
+                Q, Tc, D, akis = _tepe_debi(A, L, S, CN if nem == "normal" else _cn3(CN), yg["P"], t)
+                net = max(Q - dus, 0)
+                h = 0.0 if kesik else float(np.interp(net, Qe, hs)) if net > 0 else 0.0
+                if not yalniz_ana and o in ana_h:                           # ana kolun derinliği ana dere hesabından gelir
+                    h = ana_h[o][(t, nem)]
+                else:
+                    su_h[(t, nem)][k] = h
+                if yalniz_ana:
+                    for c_ in np.nonzero(kol == k)[0]:
+                        ana_h.setdefault(c_, {})[(t, nem)] = h
+                st[f"Q{t}_{nem}"], st[f"h{t}_{nem}"] = round(Q, 1), round(h, 2)
+            st["tc_saat"] = round(Tc, 2)
+            if olay and A >= 0.5 * olay["havza_km2"] and not kesik and (yalniz_ana or o not in ana_h):
+                q_ = olay["debi"] * (A / olay["havza_km2"]) ** 0.6
+                for ad_, d_ in (("olay", dus), ("olay_tikali", 0.0)):
+                    su_h[ad_][k] = float(np.interp(max(q_ - d_, 0), Qe, hs))
+            if yalniz_ana:
+                continue
+            kh = np.nonzero(kol == k)[0]
+            kh = kh[np.argsort(af[kh])]
+            if hedef[o] >= 0:
+                kh = np.r_[kh, hedef[o]]
+            if len(kh) > 1:
+                satir.append(st)
+                geo.append(LineString(np.c_[X[kh], Y[kh]]))
+        for q in adlar:
+            derin[q] = np.maximum(derin[q], np.nan_to_num(np.clip(su_h[q][ait] - hr, 0, None)) * (su_h[q][ait] > 0))
     kt = gpd.GeoDataFrame(satir, geometry=geo, crs=crs)
     if len(kt):
         kt = kt[kt.intersects(kare)].sort_values("havza_km2", ascending=False).reset_index(drop=True)
@@ -5057,12 +5095,9 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, kanal=N
     pc = np.nonzero(ic.reshape(z.shape).any(axis=0))[0]
     ktr = from_origin(x0 + pc[0] * res, y0 - pr[0] * res, res, res)
     kat = {}
-    for q, sozluk in su_h.items():
-        dizi = np.zeros(len(cikis) + 1)
-        for k, h in sozluk.items():
-            dizi[k] = h
-        d = np.nan_to_num(np.clip(dizi[ait] - hr, 0, None)).reshape(z.shape)[pr[0]:pr[-1] + 1, pc[0]:pc[-1] + 1].astype("float32")
-        ad = "olay" if q == "olay" else f"{q[0]}{q[1]}"
+    for q, dizi in derin.items():
+        d = dizi.reshape(z.shape)[pr[0]:pr[-1] + 1, pc[0]:pc[-1] + 1].astype("float32")
+        ad = q if isinstance(q, str) else f"{q[0]}{q[1]}"
         kat[ad] = Katman(f"taskin_{ad}", d, ktr, crs, "m su derinliği", f"{DEM_ATIF}; {yg['kaynak']}")
         _raster_yaz(_vy(alan, dist, f"taskin{ad}", "tif"), d, ktr, crs)
     # maruziyet
@@ -5093,7 +5128,7 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, kanal=N
     print(f"Yağış: {yg['kaynak']}" + (f" ({yg['yil']} yıl, ölçek ×{yg['olcek']:.2f})" if yg["yil"] else ""))
     print("  24 saat: " + ", ".join(f"{t} yıl {yg['P'](t, 24):.0f} mm" for t in T) + " | 1 saat: " +
           ", ".join(f"{t} yıl {yg['P'](t, 1):.0f} mm" for t in T))
-    print(f"Arazi: {cn_kaynak}, zemin grubu {zemin_grubu} | Manning n = {manning:g}" +
+    print(f"Arazi: {cn_kaynak}, zemin grubu {zemin_grubu} | Manning n = {manning:g}, kentte {manning_kent:g}'e kadar" +
           (f" | kanal kapasitesi {kanal['kapasite']:g} m³/s düşüldü (havza ≥ {kanal['havza_km2']:g} km²)" if kanal else ""))
     if len(kt):
         bas_ = kt[~kt["havza_kesik"]]
@@ -5105,11 +5140,11 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, kanal=N
     print("\nSu altında kalan (≥ 10 cm):")
     print(mt.to_string(index=False))
     if olay and "olay" in kat:
-        o_ = mt.set_index("senaryo").loc["olay"]
+        o_, o2 = mt.set_index("senaryo").loc["olay"], mt.set_index("senaryo").loc["olay_tikali"]
         print(f"\nKıyas — {olay['ad']} ({olay['debi']:g} m³/s, {olay['kaynak']}):")
         for ad, c in (("alan (ha)", "alan_ha"), ("bina", "bina"), ("nüfus", "nufus")):
             if olay.get(c) and c in o_:
-                print(f"  {ad}: hesap {o_[c]:.0f} | yayın {olay[c]} | oran {o_[c] / olay[c]:.2f}")
+                print(f"  {ad}: kanal tam açık {o_[c]:.0f}, kanal tıkalı {o2[c]:.0f} | yayın {olay[c]} | oran {o_[c] / olay[c]:.2f}–{o2[c] / olay[c]:.2f}")
     print("⚠", TASKIN_NOT)
     if onizleme:
         try:
@@ -5145,7 +5180,7 @@ def taskin_harita(kat, kollar=None):
                                  show=al == "Açık gri").add_to(m)
         rgba = cm(np.clip(a / 3.0, 0, 1))
         rgba[..., 3] = np.where(a >= 0.1, 0.8, 0)
-        baslik = "gözlenmiş taşkın debisi" if ad == "olay" else _re.sub(r"(\d+)(\w+)", r"\1 yıllık, \2 zemin", ad)
+        baslik = {"olay": "gözlenmiş taşkın debisi", "olay_tikali": "gözlenmiş debi, kanal tıkalı"}.get(ad) or _re.sub(r"(\d+)(\w+)", r"\1 yıllık, \2 zemin", ad)
         folium.raster_layers.ImageOverlay(rgba, bounds=[[y0, x0], [y1, x1]], name=baslik, mercator_project=True,
                                           show=ad == list(kat)[min(3, len(kat) - 1)]).add_to(m)
     if kollar is not None and len(kollar):
@@ -5442,8 +5477,12 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
     if os.path.exists(td):                               # ka.taskin çalıştıysa: debiye dayalı su derinliği HAND senaryosunun yerine geçer
         a, tr, c, _ = _raster_oku(td)
         hx = _zonal(hx, Katman("t", (a >= 0.1).astype("float32"), tr, c), "taskin_pay", "ort")
+        if hk is not None:                               # hesap DSİ verisiyle doğrulanana kadar iki göstergeden elverişsizi
+            hx = _zonal(hx, Katman("t", (hk.dizi <= senaryo_m).astype("float32"), hk.transform, hk.crs), "taskin_pay_hand", "ort")
+            hx["taskin_pay_debi"] = hx["taskin_pay"]
+            hx["taskin_pay"] = hx[["taskin_pay_debi", "taskin_pay_hand"]].max(axis=1)
         hx = _zonal(hx, Katman("d", a, tr, c), "taskin_derinlik", "maks")
-        hx["taskin_kaynak"] = "debi hesabı (Q500, doygun zemin)"
+        hx["taskin_kaynak"] = "debi hesabı (Q500, doygun) ile dere yükselme senaryosunun elverişsizi"
         durum["taşkın hesabı"] = "var"
     elif hk is not None:
         hx = _zonal(hx, Katman("t", (hk.dizi <= senaryo_m).astype("float32"), hk.transform, hk.crs), "taskin_pay", "ort")
