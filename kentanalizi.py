@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.38.1"
+SURUM = "0.39.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -227,6 +227,47 @@ def _bos():
     return gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
 
 
+# ---------------------------------------------------------------- çıktı niteliği ve bellek
+KALITE = {"kat": 2, "pdf": False}                        # kat: posterde ekran çözünürlüğünün katı · pdf: analiz haritasının PDF'i de yazılsın mı
+
+
+def kalite(duzey="yuksek"):
+    """Çıktı niteliği: "ekran" (hızlı, 1080 px) | "yuksek" (2160 px, varsayılan) | "baski" (3240 px + analiz haritalarının PDF'i)."""
+    if duzey not in ("ekran", "yuksek", "baski"):
+        raise ValueError("duzey: ekran | yuksek | baski")
+    KALITE.update({"ekran": {"kat": 1, "pdf": False}, "yuksek": {"kat": 2, "pdf": False}, "baski": {"kat": 3, "pdf": True}}[duzey])
+
+
+def _dpi(fig, taban=300):
+    """Çözünürlük: ekran ölçülü tuvaller katlanır; A4 ve üstü zaten baskı çözünürlüğündedir (belleği taşırmasın)."""
+    uzun = max(fig.get_size_inches()) * taban
+    return taban * (KALITE["kat"] if uzun * KALITE["kat"] <= 6000 else 1)
+
+
+_BELLEK, _BELLEK_SINIR = {}, 600e6                       # oturum belleği: aynı dosya her çağrıda yeniden okunmaz
+
+
+def _bellekten(tur, yol, oku, *ek):
+    """Dosya değişmedikçe okunan veriyi bellekte tutar; toplam boyut sınırı aşılınca en eski kullanılan atılır."""
+    b = os.stat(yol)
+    a = (tur, yol, b.st_mtime_ns, b.st_size) + ek
+    if a in _BELLEK:
+        _BELLEK[a] = _BELLEK.pop(a)                      # en son kullanılan sona
+        return _BELLEK[a][0]
+    v = oku()
+    boy = v.memory_usage(deep=False).sum() + 400 * len(v) if hasattr(v, "memory_usage") else sum(getattr(q, "nbytes", 0) for q in v)
+    if boy < _BELLEK_SINIR / 3:
+        _BELLEK[a] = (v, float(boy))
+        while sum(q[1] for q in _BELLEK.values()) > _BELLEK_SINIR:
+            _BELLEK.pop(next(iter(_BELLEK)))
+    return v
+
+
+def bellek_temizle():
+    """Oturum belleğini boşaltır (dosyalara dokunmaz)."""
+    _BELLEK.clear()
+
+
 # ---------------------------------------------------------------- veri
 def _buyukten(alan, yer, dist, katman):
     """Aynı yerin daha geniş önbelleği varsa katmanı ondan keser (indirme yapmaz) → GeoDataFrame ya da None.
@@ -258,17 +299,20 @@ def _buyukten(alan, yer, dist, katman):
 def getir(alan, yer, dist, katman):
     """Katmanı Drive önbelleğinden okur; yoksa indirip kaydeder."""
     yol = _vy(alan, dist, katman)
-    if os.path.exists(yol):
-        gdf = gpd.read_file(yol)
-    else:
+
+    def hazirla(gdf):
+        if len(gdf):
+            gdf = _onar(gdf)
+        if katman == "yol" and len(gdf) and "highway" in gdf.columns:
+            gdf["sinif"] = gdf["highway"].map(yol_sinifi)
+        return gdf
+    if not os.path.exists(yol):
         gdf = _buyukten(alan, yer, dist, katman)
         if gdf is None:
             gdf = _indir_katman(yer, dist, katman, yol)
-    if len(gdf):
-        gdf = _onar(gdf)
-    if katman == "yol" and len(gdf) and "highway" in gdf.columns:
-        gdf["sinif"] = gdf["highway"].map(yol_sinifi)
-    return gdf
+        if not os.path.exists(yol):                      # veri yok ya da sunucu yanıt vermedi: belleğe alınmaz
+            return hazirla(gdf)
+    return _bellekten("katman", yol, lambda: hazirla(gpd.read_file(yol)), katman).copy()
 
 
 def _onar(gdf):
@@ -454,6 +498,8 @@ from matplotlib.figure import Figure
 from matplotlib.colors import to_rgb, to_hex
 from matplotlib.collections import LineCollection
 import matplotlib as _mpl
+import matplotlib.cm, matplotlib.lines, matplotlib.patches  # noqa: E401
+import matplotlib.patheffects as _pe
 
 _mpl.rcParams["svg.fonttype"] = "none"   # SVG'de yazı yazı olarak kalsın
 _mpl.rcParams["pdf.fonttype"] = 42
@@ -734,7 +780,7 @@ def _panel(ax, alan, yer, dist, tema, renk, vurgu, vurgu_renk, bina, izgara, izg
 def _kaydet(fig, ad, zemin, onizleme, gen=360):
     for uz in ("svg", "pdf"):
         fig.savefig(f"{ad}.{uz}", facecolor=zemin)
-    fig.savefig(f"{ad}.png", dpi=300, facecolor=zemin)
+    fig.savefig(f"{ad}.png", dpi=_dpi(fig), facecolor=zemin)
     if onizleme:
         try:
             from IPython.display import Image, display
@@ -885,8 +931,7 @@ def dem(alan, yer, dist):
         with rasterio.open(yol, "w", driver="GTiff", height=H, width=W, count=1, dtype="float32",
                            crs=utm, transform=dtr, nodata=np.nan, compress="deflate") as d:
             d.write(out, 1)
-    with rasterio.open(yol) as d:
-        return d.read(1), d.transform, d.crs
+    return _raster_oku(yol)[:3]
 
 
 def _dem_kare(alan, yer, dist):
@@ -1275,7 +1320,7 @@ def katmanli(alan, yer, dist, katmanlar=("su", "yesil", "yol", "aday"), format="
     ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_katmanli_{format}"
     for uz in ("svg", "pdf"):
         fig.savefig(f"{ad}.{uz}", facecolor=zemin)
-    fig.savefig(f"{ad}.png", dpi=300, facecolor=zemin)
+    fig.savefig(f"{ad}.png", dpi=_dpi(fig), facecolor=zemin)
     print("Katman posteri:", ad + ".svg | .pdf | .png")
     if onizleme:
         try:
@@ -1758,7 +1803,7 @@ def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3
     ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_kutle_{format}" + (f"_{veri}" if veri else "") + ("_gunes" if g_yk is not None else "")
     for uz in ("svg", "pdf"):
         fig.savefig(f"{ad}.{uz}", facecolor=zemin)
-    fig.savefig(f"{ad}.png", dpi=300, facecolor=zemin)
+    fig.savefig(f"{ad}.png", dpi=_dpi(fig), facecolor=zemin)
     print("Kütle posteri:", ad + ".svg | .pdf | .png")
     if onizleme:
         try:
@@ -2991,8 +3036,12 @@ def _raster_yaz(yol, a, tr, crs, **etiket):
 
 def _raster_oku(yol):
     import rasterio
-    with rasterio.open(yol) as d:
-        return d.read(1), d.transform, d.crs, d.tags()
+
+    def oku():
+        with rasterio.open(yol) as d:
+            return d.read(1), d.transform, d.crs, d.tags()
+    a, tr, crs, et = _bellekten("raster", yol, oku)
+    return a.copy(), tr, crs, dict(et)
 
 
 def _rasterle(g, deger, tr, shape, varsayilan=0, dtype="float32", tumu=False):
@@ -3012,29 +3061,176 @@ def _onizle(yol, gen=520):
         pass
 
 
-def _hizli_harita(katman, cmap, ad, vmin=None, vmax=None, kategorik=None, alan=None, onizleme=True):
-    """Raster katmanın hızlı görünümü (PNG) → yol."""
-    fig = Figure(figsize=(5.2, 5.2), facecolor="white")
-    ax = fig.add_axes([0.02, 0.02, 0.8, 0.96])
-    a = katman.dizi
+PAFTA = {"kagit": "#fbfaf7", "murekkep": "#23262b", "ikincil": "#6d7076", "cizgi": "#cfccc4", "yol": "#ffffff", "bina": "#2b2e33", "su": "#a9c8d8"}
+PAFTA_AD = {"uygunluk": "Yerleşime uygunluk ön sınıflaması", "bina_yasi": "Yerin yerleşime açıldığı dönem", "deprem_hasar": "Beklenen ağır hasar",
+            "taskin_guven": "Taşkında güven düzeyi", "buyume": "Kent nereye büyüdü?", "hizmet_buyume": "Yürüme mesafesindeki hizmet",
+            "sondaj_onerisi": "Sondaj yeri önerisi", "oncelik": "Öncelik düzeyi", "hand": "Dereye göre yükseklik", "yass": "Yeraltı suyu derinliği",
+            "lcz": "Yerel iklim bölgeleri", "ndvi": "Bitki örtüsü", "lst": "Yaz yüzey sıcaklığı", "svf": "Gökyüzü görünürlüğü", "gunes": "Güneşlenme süresi",
+            "gorunurluk": "Görünürlük", "yer_sekli": "Yer şekilleri", "z0": "Yüzey pürüzlülüğü"}
+
+
+def _altlik_ciz(ax, alan, dist, crs, kapsam, bina=True, golge=True, sade=False):
+    """Analiz haritasının altlığı: kabartma, su, yol, bina. Yalnız önbellekteki veriyi kullanır, indirme yapmaz.
+
+    Kabartma, geniş alan ortalamasından arındırılır: lejant rengini kaydırmaz, yalnız dokuyu gösterir. sade: sürekli değer haritasında silik yol.
+    """
+    from scipy.ndimage import gaussian_filter
+    from matplotlib.collections import PolyCollection
+    x0, x1, y0, y1 = kapsam
+    genis = x1 - x0
+    dy = _vy(alan, dist, "dem", "tif")
+    if golge and os.path.exists(dy):
+        z, tr, zc, _ = _raster_oku(dy)
+        if zc == crs:
+            z = np.nan_to_num(z, nan=float(np.nanmean(z)))
+            c0, c1 = max(int((x0 - tr.c) / tr.a), 0), int((x1 - tr.c) / tr.a) + 1
+            r0, r1 = max(int((y1 - tr.f) / tr.e), 0), int((y0 - tr.f) / tr.e) + 1
+            z = z[r0:r1, c0:c1]
+            if min(z.shape) > 4:
+                ve = float(np.clip(0.06 * genis / max(np.ptp(z), 1), 1, 8))
+                h = 0.6 * LightSource(315, 45).hillshade(z, vert_exag=ve, dx=tr.a, dy=tr.a) + 0.4 * LightSource(225, 60).hillshade(z, vert_exag=ve, dx=tr.a, dy=tr.a)
+                golge_ = np.zeros(h.shape + (4,))
+                golge_[..., 3] = np.clip((gaussian_filter(h, max(z.shape) / 14) - h) * 1.1, 0, 0.24)
+                ax.imshow(golge_, extent=(tr.c + c0 * tr.a, tr.c + (c0 + z.shape[1]) * tr.a, tr.f + (r0 + z.shape[0]) * tr.e, tr.f + r0 * tr.e), interpolation="bilinear", zorder=1.5)
+
+    def oku(k):
+        return getir(alan, None, dist, k).to_crs(crs) if os.path.exists(_vy(alan, dist, k)) else _bos()
+    su = oku("su")
+    if len(su):
+        p = [np.asarray(q.exterior.coords) for g in su.geometry for q in getattr(g, "geoms", [g]) if q.geom_type == "Polygon"]
+        ax.add_collection(PolyCollection(p, facecolors=PAFTA["su"], edgecolors="none", zorder=2))
+    y = oku("yol")
+    if len(y) and "sinif" in y:
+        gen = {"arter": 1.5, "cadde": 0.95, "sokak": 0.45 if genis < 9000 else 0.22}
+        y = y[y["sinif"].isin(list(gen) if genis < 16000 else ["arter", "cadde"])]
+        kes = [(np.asarray(q.coords), gen[c]) for g, c in zip(y.geometry, y["sinif"]) for q in getattr(g, "geoms", [g]) if q.geom_type == "LineString"]
+        kat = min(1.25, 6000 / genis) * (0.6 if sade else 1.0)
+        if kes:
+            ax.add_collection(LineCollection([a for a, _ in kes], colors=PAFTA["ikincil"], linewidths=[w * kat + 0.35 for _, w in kes], alpha=0.0 if sade else 0.3, zorder=3, capstyle="round"))
+            ax.add_collection(LineCollection([a for a, _ in kes], colors=PAFTA["yol"], linewidths=[w * kat for _, w in kes], alpha=0.42 if sade else 0.88, zorder=3.1, capstyle="round"))
+    if bina and genis <= 16000:
+        b = oku("bina")
+        p = [np.asarray(q.exterior.coords) for g in b.geometry for q in getattr(g, "geoms", [g]) if q.geom_type == "Polygon"]
+        if p:
+            ax.add_collection(PolyCollection(p, facecolors=PAFTA["bina"], edgecolors="none", alpha=0.42 if genis < 9000 else 0.3, zorder=4))
+
+
+def _olcek_boyu(m):
+    """Ölçek çubuğu için 1, 2, 5 katlı yuvarlak uzunluk."""
+    t = 10 ** math.floor(math.log10(m))
+    return max(t * q for q in (1, 2, 5) if t * q <= m)
+
+
+def analiz_paftasi(alan, dist, crs, kapsam, ciz, ad, lejant=(), skala=None, baslik=None, kaynak="", bina=True, surekli=False, onizleme=True):
+    """Bütün analiz haritalarının ortak paftası: kabartma altlık, analiz katmanı, yol, bina, lejant, ölçek, kuzey → PNG yolu.
+
+    ciz(ax) analiz katmanını zorder 1–1.4 ya da 5+ ile çizer · lejant: [(tür, renk, metin)], tür: alan | çizgi | nokta
+    skala: (cmap, en az, en çok, birim) sürekli değer için
+    """
+    from matplotlib.patches import Rectangle
+    x0, x1, y0, y1 = kapsam
+    W, H, sag = 8.6, 6.9, 1.95
+    fig = Figure(figsize=(W, H), facecolor=PAFTA["kagit"])
+    k = min((W - sag - 0.35) / (x1 - x0), (H - 0.5) / (y1 - y0))
+    gw, gh = k * (x1 - x0), k * (y1 - y0)
+    ax = fig.add_axes([0.2 / W, (H - gh) / 2 / H, gw / W, gh / H])
+    ax.set_facecolor("#f1efe9")
+    ax.set_xlim(x0, x1), ax.set_ylim(y0, y1)
+    ax.set_xticks([]), ax.set_yticks([])
+    for q in ax.spines.values():
+        q.set(color=PAFTA["cizgi"], linewidth=0.6)
+    try:
+        _altlik_ciz(ax, alan, dist, crs, kapsam, bina, golge=not surekli, sade=surekli)
+    except Exception as ex:                              # altlık analizin önüne geçmez
+        print(f"⚠ Harita altlığı eksik ({type(ex).__name__}).")
+    ciz(ax)
+    ax.set_xlabel(""), ax.set_ylabel(""), ax.set_xticks([]), ax.set_yticks([])
+    ax.set_xlim(x0, x1), ax.set_ylim(y0, y1)
+    sx = (0.2 + gw + 0.22) / W                           # sağ sütun
+    ust = ((H - gh) / 2 + gh) / H
+    import textwrap
+    yaz = "\n".join(textwrap.wrap(baslik or next((PAFTA_AD[q] for q in sorted(PAFTA_AD, key=len, reverse=True) if q in ad), ad), 19))
+    fig.text(sx, ust, yaz, ha="left", va="top", fontsize=11, fontweight="bold", color=PAFTA["murekkep"], linespacing=1.15)
+    y = ust - (0.19 * (yaz.count("\n") + 1) + 0.22) / H
+    for tur, renk, metin in lejant:
+        sat = textwrap.wrap(str(metin), 23) or [""]
+        if tur == "alan":
+            fig.add_artist(Rectangle((sx, y - 0.125 / H), 0.2 / W, 0.135 / H, facecolor=renk, edgecolor=PAFTA["cizgi"], linewidth=0.4, transform=fig.transFigure))
+        elif tur == "nokta":
+            fig.add_artist(_mpl.lines.Line2D([sx + 0.1 / W], [y - 0.058 / H], marker="o", ms=5.5, color=renk, mec="white", mew=0.5, ls="", transform=fig.transFigure))
+        else:
+            fig.add_artist(_mpl.lines.Line2D([sx, sx + 0.2 / W], [y - 0.058 / H] * 2, color=renk, lw=1.5, transform=fig.transFigure))
+        fig.text(sx + 0.28 / W, y, "\n".join(sat), ha="left", va="top", fontsize=7.2, color=PAFTA["murekkep"], linespacing=1.2)
+        y -= (0.125 * len(sat) + 0.085) / H
+    if skala:
+        cm, a, b, birim = skala
+        bs = textwrap.wrap(birim, 24)
+        fig.text(sx, y, "\n".join(bs), ha="left", va="top", fontsize=7.2, color=PAFTA["ikincil"], linespacing=1.2)
+        y -= (0.125 * len(bs) + 0.1) / H
+        cax = fig.add_axes([sx, y - 1.6 / H, 0.13 / W, 1.6 / H])
+        cb = fig.colorbar(_mpl.cm.ScalarMappable(Normalize(a, b), cm), cax=cax)
+        cb.outline.set_visible(False)
+        cax.tick_params(labelsize=7, length=0, colors=PAFTA["murekkep"], pad=3)
+    alt = (H - gh) / 2 / H
+    km = "\n".join(textwrap.wrap(kaynak or ATIF, 36))
+    fig.text(sx, alt, km, ha="left", va="bottom", fontsize=4.8, color=PAFTA["ikincil"], linespacing=1.25).set_gid("atif")
+    alt += (0.085 * (km.count("\n") + 1) + 0.16) / H
+    L = _olcek_boyu((x1 - x0) * 0.24)
+    lw = L * k / W
+    fig.add_artist(_mpl.lines.Line2D([sx, sx, sx + lw, sx + lw], [alt + 0.05 / H, alt, alt, alt + 0.05 / H], color=PAFTA["murekkep"], lw=0.9, transform=fig.transFigure))
+    fig.text(sx, alt + 0.08 / H, f"{L / 1000:g} km" if L >= 1000 else f"{L:.0f} m", ha="left", va="bottom", fontsize=6.8, color=PAFTA["murekkep"])
+    kx, ky = (W - 0.32) / W, alt
+    fig.add_artist(_mpl.patches.Polygon([[kx, ky + 0.3 / H], [kx - 0.075 / W, ky], [kx, ky + 0.07 / H], [kx + 0.075 / W, ky]], closed=True, facecolor=PAFTA["murekkep"],
+                                        edgecolor="none", transform=fig.transFigure))
+    fig.text(kx, ky + 0.32 / H, "K", ha="center", va="bottom", fontsize=6.8, color=PAFTA["murekkep"])
+    hedef = f"{_ck(alan or 'genel', 'raster')}/{ad}.png"
+    fig.savefig(hedef, dpi=110 * (1 + KALITE["kat"]), facecolor=PAFTA["kagit"])
+    if KALITE["pdf"]:
+        fig.savefig(hedef[:-4] + ".pdf", dpi=300, facecolor=PAFTA["kagit"])
+    if onizleme:
+        _onizle(hedef, 820)
+    return hedef
+
+
+def _alan_dist(ad, alan):
+    """Dosya adındaki çalışma yarıçapı ("batman_3000_ndvi" → 3000)."""
+    m = _re.match(rf"{_re.escape(str(alan))}_(\d+)_", ad)
+    return int(m.group(1)) if m else 0
+
+
+def _kutu(g):
+    """Çizilecek geometrilerin kareye tamamlanmış sınırı (x0, x1, y0, y1)."""
+    a, b, c, d = g.total_bounds
+    m, o, y = (a + c) / 2, (b + d) / 2, max(c - a, d - b) / 2
+    return m - y, m + y, o - y, o + y
+
+
+def _hizli_harita(katman, cmap, ad, vmin=None, vmax=None, kategorik=None, alan=None, onizleme=True, lejant=None, bina=None):
+    """Raster katmanın analiz paftası (PNG) → yol."""
+    a, bina = katman.dizi, (not kategorik) if bina is None else bina
     if kategorik:
         from matplotlib.colors import ListedColormap, BoundaryNorm
-        kodlar = sorted(kategorik)
-        cm = ListedColormap([kategorik[k] for k in kodlar])
-        sinir = [kodlar[0] - 0.5] + [(kodlar[i] + kodlar[i + 1]) / 2 for i in range(len(kodlar) - 1)] + [kodlar[-1] + 0.5]
-        im = ax.imshow(np.where(np.isin(a, kodlar), a, np.nan), extent=katman.kapsam, cmap=cm,
-                       norm=BoundaryNorm(sinir, cm.N), interpolation="nearest")
+        kod = sorted(kategorik)
+        cm = ListedColormap([kategorik[k] for k in kod])
+        sn = [kod[0] - 0.5] + [(kod[i] + kod[i + 1]) / 2 for i in range(len(kod) - 1)] + [kod[-1] + 0.5]
+        ciz = lambda ax: ax.imshow(np.where(np.isin(a, kod), a, np.nan), extent=katman.kapsam, cmap=cm, norm=BoundaryNorm(sn, cm.N), interpolation="nearest", zorder=1, alpha=0.86)
+        ek = {"lejant": lejant or []}
     else:
-        im = ax.imshow(a, extent=katman.kapsam, cmap=cmap, vmin=vmin, vmax=vmax, interpolation="nearest")
-        cax = fig.add_axes([0.85, 0.15, 0.03, 0.7])
-        fig.colorbar(im, cax=cax).set_label(katman.birim, fontsize=7)
-        cax.tick_params(labelsize=6)
-    ax.set_axis_off()
-    hedef = f"{_ck(alan or 'genel', 'raster')}/{ad}.png"
-    fig.savefig(hedef, dpi=160)
-    if onizleme:
-        _onizle(hedef)
-    return hedef
+        vmin = float(np.nanmin(a)) if vmin is None else vmin
+        vmax = float(np.nanmax(a)) if vmax is None else vmax
+        ciz = lambda ax: ax.imshow(a, extent=katman.kapsam, cmap=cmap, vmin=vmin, vmax=vmax, interpolation="bilinear" if np.isfinite(a).all() else "nearest", zorder=1, alpha=0.9)
+        ek = {"skala": (cmap, vmin, vmax, katman.birim), "lejant": lejant or []}
+    return analiz_paftasi(alan or "genel", _alan_dist(ad, alan), katman.crs, katman.kapsam, ciz, ad, kaynak=" · ".join(q for q in (katman.kaynak, ATIF) if q),
+                          bina=bina, surekli=not kategorik, onizleme=onizleme, **ek)
+
+
+def _hucre_harita(hx, renk, ad, alan, dist, lejant=(), skala=None, kaynak="", ust=None, onizleme=True, saydam=0.82):
+    """Altıgen (ya da poligon) sonucun analiz paftası; renk: hücre başına renk dizisi · ust(ax): üstüne çizilecek ek katman."""
+    def ciz(ax):
+        hx.plot(ax=ax, color=list(renk), edgecolor=PAFTA["kagit"], linewidth=0.45, alpha=saydam, zorder=1.2, aspect=None)
+        if ust:
+            ust(ax)
+    return analiz_paftasi(alan, dist, hx.crs, _kutu(hx), ciz, ad, lejant, skala, kaynak=" · ".join(q for q in (kaynak, ATIF) if q), onizleme=onizleme)
 
 
 def _zonal(hx, katman, ad, istatistik="ort"):
@@ -3256,7 +3452,7 @@ def arazi(alan, yer, dist, tpi_m=300, onizleme=True):
     print(f"Yer şekli (TPI {tpi_m} m, σ={sd:.1f} m): " + ", ".join(f"{r.sinif} %{r._2}" for r in st.itertuples()))
     print("Bakı (eğim >2°): " + ", ".join(f"{r.yon} %{r._2}" for r in bt.itertuples()))
     _hizli_harita(k, None, f"{alan}_{dist}_yer_sekli", kategorik={i: c for i, (_, c) in YER_SEKLI.items()},
-                  alan=alan, onizleme=onizleme)
+                  alan=alan, onizleme=onizleme, lejant=[("alan", c, a_) for a_, c in YER_SEKLI.values()])
     return k, st, bt
 
 
@@ -3322,6 +3518,84 @@ SU_NOT = ("HAND ve taşkın senaryoları 30 m yüzey modelinden üretilir: binal
           "(OSM canal/ditch) doğal drenaj sayılmaz ve yüzeye yakılmaz.")
 
 
+_DERLI = {}
+
+
+def _cekirdek():
+    """numba varsa havza hesabının derlenmiş döngüleri; yoksa boş sözlük (aynı sonucu veren Python yolu kullanılır)."""
+    if _DERLI:
+        return _DERLI
+    try:
+        import heapq
+        from numba import njit
+    except Exception:
+        _DERLI["yok"] = True
+        return _DERLI
+
+    @njit(cache=False)
+    def doldur(zf, kapali, kr, kc, eps):
+        H, W = zf.shape
+        pq = [(zf[kr[i], kc[i]], kr[i], kc[i]) for i in range(len(kr))]
+        heapq.heapify(pq)
+        while len(pq):
+            e, r, c = heapq.heappop(pq)
+            for dr in (-1, 0, 1):
+                for dc in (-1, 0, 1):
+                    if dr == 0 and dc == 0:
+                        continue
+                    rr, cc = r + dr, c + dc
+                    if 0 <= rr < H and 0 <= cc < W and not kapali[rr, cc]:
+                        kapali[rr, cc] = True
+                        if zf[rr, cc] <= e:
+                            zf[rr, cc] = e + eps
+                        heapq.heappush(pq, (zf[rr, cc], rr, cc))
+        return zf
+
+    @njit(cache=False)
+    def biriktir(sira, hedef, acc):
+        for i in sira:
+            h = hedef[i]
+            if h >= 0:
+                acc[h] += acc[i]
+        return acc
+
+    @njit(cache=False)
+    def yay(sira, hedef, dr, tb, dz):
+        for i in sira:
+            if dr[i]:
+                dz[i] = tb[i]
+            elif hedef[i] >= 0:
+                dz[i] = dz[hedef[i]]
+        return dz
+
+    @njit(cache=False)
+    def bos_yay(sira, hedef, ait):
+        for i in sira:
+            if ait[i] < 0 and hedef[i] >= 0:
+                ait[i] = ait[hedef[i]]
+        return ait
+
+    @njit(cache=False)
+    def ozellik(sira, hedef, W, res, cnt, kn, uzy, bas):
+        for i in sira:
+            h = hedef[i]
+            if h >= 0:
+                cnt[h] += cnt[i]
+                kn[h] += kn[i]
+                u = uzy[i] + res * (1.41421356 if (h // W != i // W) and (h % W != i % W) else 1.0)
+                if u > uzy[h]:
+                    uzy[h] = u
+                    bas[h] = bas[i]
+    _DERLI.update(doldur=doldur, biriktir=biriktir, yay=yay, bos_yay=bos_yay, ozellik=ozellik)
+    return _DERLI
+
+
+def _sira(zf, azalan=False):
+    """Kot sırası (kararlı): azalan → yüksekten alçağa."""
+    a = np.asarray(zf).ravel()
+    return np.argsort(-np.nan_to_num(a, nan=-1e18), kind="stable") if azalan else np.argsort(np.nan_to_num(a, nan=1e18), kind="stable")
+
+
 def _priority_flood(z, eps=1e-4):
     import heapq
     from scipy.ndimage import binary_dilation
@@ -3333,9 +3607,13 @@ def _priority_flood(z, eps=1e-4):
     if kapali.any():
         kenar |= binary_dilation(kapali, structure=np.ones((3, 3), bool))
     kenar &= ~kapali
+    kapali = kapali | kenar
+    cek = _cekirdek() if z.size > 40000 else {}
+    if "doldur" in cek and kenar.any():
+        kr, kc = np.nonzero(kenar)
+        return cek["doldur"](zf, kapali.copy(), kr.astype(np.int64), kc.astype(np.int64), float(eps))
     pq = [(zf[r, c], r, c) for r, c in zip(*np.nonzero(kenar))]
     heapq.heapify(pq)
-    kapali = kapali | kenar
     while pq:
         e, r, c = heapq.heappop(pq)
         for dr, dc in _KOMSU:
@@ -3376,7 +3654,10 @@ def _akis(zf, yon):
     ok = y >= 0
     hedef[ok] = (r[ok] + dr[y[ok]]) * W + (c[ok] + dc[y[ok]])
     acc = np.where(np.isfinite(zf.ravel()), 1.0, 0.0)
-    for i in np.argsort(-np.nan_to_num(zf.ravel(), nan=-1e18), kind="stable"):
+    cek = _cekirdek() if N > 40000 else {}
+    if "biriktir" in cek:
+        return cek["biriktir"](_sira(zf, True), hedef, acc).reshape(H, W), hedef
+    for i in _sira(zf, True):
         h = hedef[i]
         if h >= 0:
             acc[h] += acc[i]
@@ -3389,7 +3670,11 @@ def _hand(z0, zf, hedef, drenaj, taban=None):
     tb = zr if taban is None else taban.ravel()          # taban: drenaj hücrelerinin başvuru kotu (ör. kanal şevi üstü)
     dz = np.full(zr.size, np.nan)
     dr_ = drenaj.ravel()
-    for i in np.argsort(np.nan_to_num(zf.ravel(), nan=1e18), kind="stable"):
+    cek = _cekirdek() if zr.size > 40000 else {}
+    if "yay" in cek:
+        dz = cek["yay"](_sira(zf), hedef, np.ascontiguousarray(dr_), np.ascontiguousarray(tb, dtype="float64"), dz)
+        return np.clip(zr - dz, 0, None).reshape(z0.shape)
+    for i in _sira(zf):
         if dr_[i]:
             dz[i] = tb[i]
         else:
@@ -3512,21 +3797,13 @@ def su(alan, yer, dist, drenaj_km2=1.0, senaryolar=(1, 2, 3, 5), yak_m=5.0, uydu
 
 
 def _su_harita(alan, dist, hk, ag, onizleme=True):
-    fig = Figure(figsize=(5.2, 5.2), facecolor="white")
-    ax = fig.add_axes([0.02, 0.02, 0.8, 0.96])
-    im = ax.imshow(np.clip(hk.dizi, 0, 30), extent=hk.kapsam, cmap="Blues_r", vmin=0, vmax=30)
-    if len(ag):
-        for geo, a in zip(ag.geometry, ag["havza_km2"]):
+    def ciz(ax):
+        ax.imshow(np.clip(hk.dizi, 0, 30), extent=hk.kapsam, cmap="Blues_r", vmin=0, vmax=30, interpolation="bilinear", zorder=1, alpha=0.9)
+        for geo, a in zip(ag.geometry, ag["havza_km2"]) if len(ag) else ():
             x, y = geo.xy
-            ax.plot(x, y, color="#08306b", lw=0.4 + 0.5 * math.log10(max(a, 1)))
-    ax.set_axis_off()
-    cax = fig.add_axes([0.85, 0.15, 0.03, 0.7])
-    fig.colorbar(im, cax=cax).set_label("HAND (m)", fontsize=7)
-    cax.tick_params(labelsize=6)
-    hedef = f"{_ck(alan, 'raster')}/{alan}_{dist}_hand.png"
-    fig.savefig(hedef, dpi=160)
-    if onizleme:
-        _onizle(hedef)
+            ax.plot(x, y, color="#08306b", lw=0.6 + 0.8 * math.log10(max(a, 1)), zorder=5, solid_capstyle="round")
+    analiz_paftasi(alan, dist, hk.crs, hk.kapsam, ciz, f"{alan}_{dist}_hand", [("çizgi", "#08306b", "drenaj ağı (kalınlık: havza)")], ("Blues_r", 0, 30, "dereye göre yükseklik (m)"), surekli=True,
+                   kaynak=DEM_ATIF + " · " + ATIF, onizleme=onizleme)
 
 
 JRC_GECIS = {1: "kalıcı", 2: "yeni kalıcı", 3: "kaybolan kalıcı", 4: "mevsimsel", 5: "yeni mevsimsel",
@@ -3640,7 +3917,7 @@ def bitki(alan, yer, dist, yil=None, aylar=(3, 6), bulut=30, sahne=3, res=10, ye
     print(t.to_string(index=False))
     print("⚠", BITKI_NOT)
     print("Kaynak:", UYDU_ATIF["s2"], "|", UYDU_ATIF["worldcover"])
-    _hizli_harita(k, "RdYlGn", f"{alan}_{dist}_ndvi" + ("" if tuple(aylar) == (3, 6) else f"_{aylar[0]:02d}{aylar[1]:02d}"), -0.1, 0.8, alan=alan, onizleme=onizleme)
+    _hizli_harita(k, "YlGn", f"{alan}_{dist}_ndvi" + ("" if tuple(aylar) == (3, 6) else f"_{aylar[0]:02d}{aylar[1]:02d}"), -0.1, 0.8, alan=alan, onizleme=onizleme)
     return k, t
 
 
@@ -3725,7 +4002,7 @@ def sicaklik(alan, yer, dist, yillar=None, aylar=(6, 8), bulut=30, sahne=12, yen
 # Yöntemler: ters mesafe ağırlıklı (IDW, p=2) | sıradan kriging (OK; küresel/üstel/Gauss variogram) |
 # regresyon kriging (RK: YASS ~ HAND doğrusal eğilim + artıkların OK'si; Hengl ve diğ. 2007).
 # Seçim birini-dışarıda-bırak çapraz doğrulama (LOOCV) RMSE'siyle yapılır; her katlamada variogram yeniden kurulur.
-YAS_NOT = ("Sondaj raporlarındaki YASS ölçüm tarihine ve mevsime bağlıdır; farklı yıllardan değerler birlikte "
+YASS_NOT = ("Sondaj raporlarındaki YASS ölçüm tarihine ve mevsime bağlıdır; farklı yıllardan değerler birlikte "
            "kullanılırsa harita mevsimsel değişimi gizler. Kuruda kalan (su görülmeyen) kuyular dışarıda bırakılır. "
            "Variogram için en az ~15 kuyu önerilir; daha azında harita ancak göstergedir.")
 
@@ -3851,21 +4128,15 @@ def yeraltisuyu(alan, yer, dist, veri=None, sistem=None, res=30, hand=True, oniz
     p_ = vaka(yer)
     if p_ and p_.get("yeraltisuyu_not"):
         print("Bölge notu:", p_["yeraltisuyu_not"])
-    print("⚠", YAS_NOT)
-    fig = Figure(figsize=(5.2, 5.2), facecolor="white")
-    ax = fig.add_axes([0.02, 0.02, 0.8, 0.96])
-    im = ax.imshow(np.where(guven, tahmin, np.nan), extent=K.kapsam, cmap="YlGnBu_r", vmin=0,
-                   vmax=float(np.nanpercentile(tahmin, 98)))
-    ax.imshow(np.where(guven, np.nan, tahmin), extent=K.kapsam, cmap="Greys", alpha=0.35)
-    ax.scatter(xs, ys, s=10, c="#d7263d", edgecolors="white", linewidths=0.4)
-    ax.set_axis_off()
-    cax = fig.add_axes([0.85, 0.15, 0.03, 0.7])
-    fig.colorbar(im, cax=cax).set_label("YASS (m)", fontsize=7)
-    cax.tick_params(labelsize=6)
-    hedef = f"{_ck(alan, 'raster')}/{alan}_{dist}_yass.png"
-    fig.savefig(hedef, dpi=160)
-    if onizleme:
-        _onizle(hedef)
+    print("⚠", YASS_NOT)
+    en_ = float(np.nanpercentile(tahmin, 98))
+
+    def ciz(ax):
+        ax.imshow(np.where(guven, np.nan, tahmin), extent=K.kapsam, cmap="Greys", alpha=0.3, zorder=1)
+        ax.imshow(np.where(guven, tahmin, np.nan), extent=K.kapsam, cmap="YlGnBu_r", vmin=0, vmax=en_, alpha=0.9, zorder=1.1)
+        ax.scatter(xs, ys, s=26, c="#d7263d", edgecolors="white", linewidths=0.8, zorder=6)
+    analiz_paftasi(alan, dist, K.crs, K.kapsam, ciz, f"{alan}_{dist}_yass", [("nokta", "#d7263d", "kuyu"), ("alan", "#c9c9c9", "veriden uzak: güvenilmez")],
+                   ("YlGnBu_r", 0, en_, "yeraltı suyu derinliği (m)"), surekli=True, kaynak=" · ".join(q for q in (K.kaynak, ATIF) if q), onizleme=onizleme)
     return K, S, cvt
 
 
@@ -3888,15 +4159,21 @@ def _kare_m(yer, dist):
 
 def _binalar_m(alan, yer, dist, kat_m=3.0):
     kare, crs = _kare_m(yer, dist)
-    b = getir(alan, yer, dist, "bina")
+    yol = _vy(alan, dist, "bina")
+    if os.path.exists(yol):
+        return _bellekten("bina_m", yol, lambda: _binalar_hazirla(getir(alan, yer, dist, "bina"), kare, crs, kat_m), str(konum(yer)), kat_m).copy(), kare, crs
+    return _binalar_hazirla(getir(alan, yer, dist, "bina"), kare, crs, kat_m), kare, crs
+
+
+def _binalar_hazirla(b, kare, crs, kat_m):
     if not len(b):
-        return gpd.GeoDataFrame(columns=["yukseklik_m"], geometry=[], crs=crs), kare, crs
+        return gpd.GeoDataFrame(columns=["yukseklik_m"], geometry=[], crs=crs)
     b = b[b.geom_type.isin(["Polygon", "MultiPolygon"])].to_crs(crs)
     b = b[b.intersects(kare)].reset_index(drop=True)
     h, kaynak = _bina_yukseklik(b, kat_m)
     b["yukseklik_m"] = h.to_numpy()
     b["yukseklik_kaynak"] = kaynak
-    return b, kare, crs
+    return b
 
 
 def _shannon(x, sinirlar):
@@ -4220,14 +4497,9 @@ def lcz(alan, yer, dist, boyut=250, hx=None, svf=None, onizleme=True):
     print("Yerel iklim bölgeleri (Stewart ve Oke 2012):")
     print(pay.to_string(index=False))
     print("⚠", LCZ_NOT)
-    fig = Figure(figsize=(5.2, 5.2), facecolor="white")
-    ax = fig.add_axes([0.02, 0.02, 0.96, 0.96])
-    hx.plot(ax=ax, color=hx["lcz_renk"], edgecolor="white", linewidth=0.3)
-    ax.set_axis_off()
-    hedef = f"{_ck(alan, 'raster')}/{alan}_{dist}_lcz.png"
-    fig.savefig(hedef, dpi=160)
-    if onizleme:
-        _onizle(hedef)
+    lj_ = hx.dropna(subset=["lcz_renk"]).drop_duplicates("lcz_renk")
+    ad_ = next((c for c in ("lcz_ad", "lcz") if c in hx), None)
+    _hucre_harita(hx, hx["lcz_renk"].fillna("#f1efe9"), f"{alan}_{dist}_lcz", alan, dist, [("alan", q["lcz_renk"], q[ad_]) for _, q in lj_.iterrows()] if ad_ else [], onizleme=onizleme)
     hx.to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{alan}_{dist}_lcz.geojson", driver="GeoJSON")
     return hx, pay
 
@@ -4414,15 +4686,9 @@ def mekansal_istatistik(hx, sutun, izin=999, alfa=0.05, tohum=1, alan=None, oniz
     print(f"{sutun}: Moran's I = {mi.I:.3f} (p = {mi.p_sim:.4f}, {izin} permütasyon) → {yorum} | "
           f"Gi*: {oz['sicak']} sıcak, {oz['soguk']} soğuk nokta (p < {alfa})")
     if alan:
-        fig = Figure(figsize=(5.2, 5.2), facecolor="white")
-        ax = fig.add_axes([0.02, 0.02, 0.96, 0.96])
-        renk = hx[f"{sutun}_kume"].map({"sıcak nokta": "#c0392b", "soğuk nokta": "#2c7fb8"}).fillna("#e6e2d8")
-        hx.plot(ax=ax, color=renk, edgecolor="white", linewidth=0.3)
-        ax.set_axis_off()
-        hedef = f"{_ck(alan, 'raster')}/{alan}_{sutun}_gi.png"
-        fig.savefig(hedef, dpi=160)
-        if onizleme:
-            _onizle(hedef)
+        kr_ = {"sıcak nokta": "#c0392b", "soğuk nokta": "#2c7fb8"}
+        _hucre_harita(hx, hx[f"{sutun}_kume"].map(kr_).fillna("#e6e2d8"), f"{alan}_{sutun}_gi", alan, 0,
+                      [("alan", "#c0392b", "yüksek değer kümesi"), ("alan", "#2c7fb8", "düşük değer kümesi"), ("alan", "#e6e2d8", "anlamlı küme yok")], onizleme=onizleme)
     return hx, oz
 
 
@@ -4471,7 +4737,7 @@ SENTEZ_NOT = ("Sentez bir ön değerlendirmedir: her gösterge kendi yönteminin
               "uygunluk sınıfı ancak imar planına esas jeolojik-jeoteknik etütle kesinleşir.")
 ONCELIK = {0: {1: "düşük", 2: "düşük", 3: "düşük"}, 1: {1: "düşük", 2: "düşük", 3: "orta"},
            2: {1: "orta", 2: "orta", 3: "yüksek"}, 3: {1: "orta", 2: "yüksek", 3: "çok yüksek"}}
-ONCELIK_RENK = {"düşük": "#d9d4c7", "orta": "#f0c66e", "yüksek": "#d9603b", "çok yüksek": "#8b1e2d", "boş": "#f4f2ec"}
+ONCELIK_RENK = {"düşük": "#b7c6cb", "orta": "#f0c66e", "yüksek": "#d9603b", "çok yüksek": "#8b1e2d", "boş": "#f4f2ec"}
 REHBER = {
     "R1": ("Ayrıntılı etüt şartı", "Tehlike düzeyi 3: yoğunluk artışı ve yeni yapılaşma öncesi imar planına esas "
            "jeolojik-jeoteknik etütle ÖA/UOA sınıfı kesinleştirilmeli.", "MPYY Madde 21(6)–(7); Etüt Esasları (30.01.2015)"),
@@ -4683,17 +4949,8 @@ def uygunluk(alan, yer, dist, boyut=250, hx=None, onizleme=True, **sentez_ayar):
     print("Eleme ölçütleri:", f"eğim ≥ {UYG_ESIK['egim_oa']:g}° ÖA-2.1, ≥ {UYG_ESIK['egim_aje']:g}° AJE; LPI > {UYG_ESIK['lpi_oa']:g} ÖA-1.1;",
           f"yeraltı suyu ≤ {UYG_ESIK['yass_m']:g} m ÖA-5.3; taşkın senaryosu payı ≥ %{100 * UYG_ESIK['taskin_pay']:.0f} ÖA-3; fay ≤ {UYG_ESIK['fay_km']:g} km AJE")
     print("⚠", UYG_NOT)
-    fig = Figure(figsize=(6.4, 5.2), facecolor="white")
-    ax = fig.add_axes([0.01, 0.02, 0.8, 0.96])
-    hx.plot(ax=ax, color=hx["uygunluk"].map(UYG_DURUM), edgecolor="white", linewidth=0.3)
-    ax.set_axis_off()
-    from matplotlib.patches import Patch
-    fig.legend(handles=[Patch(color=UYG_DURUM[r.durum], label=f"{r.durum} ({r.hucre:.0f})") for r in oz.itertuples()],
-               loc="center right", fontsize=8, frameon=False)
-    hedef = f"{_ck(alan, 'raster')}/{alan}_{dist}_uygunluk.png"
-    fig.savefig(hedef, dpi=160)
-    if onizleme:
-        _onizle(hedef)
+    _hucre_harita(hx, hx["uygunluk"].map(UYG_DURUM), f"{alan}_{dist}_uygunluk", alan, dist,
+                  [("alan", UYG_DURUM[q.durum], f"{q.durum} ({q.hucre:.0f})") for q in oz.itertuples()], kaynak=DEM_ATIF, onizleme=onizleme)
     return hx, oz, ih
 
 
@@ -4939,17 +5196,10 @@ def bina_yasi(alan, yer, dist, onizleme=True):
     kok = f"{alan}_{dist}_bina_yasi"
     t.to_csv(f"{_ck(alan, 'tablo')}/{kok}.csv", index=False, encoding="utf-8-sig")
     b[["yil", "donem", "donem_ad", "ghs_yukseklik", "yukseklik_m", "geometry"]].to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{kok}.geojson", driver="GeoJSON")
-    fig = Figure(figsize=(6.4, 5.4), facecolor="white")
-    ax = fig.add_axes([0.01, 0.02, 0.8, 0.96])
-    b.plot(ax=ax, color=b["donem"].map(YAS_RENK).fillna("#d5d5d5"), linewidth=0)
-    ax.set_axis_off()
-    from matplotlib.patches import Patch
-    fig.legend(handles=[Patch(color=YAS_RENK[k], label=v) for k, v in YAS_DONEM.items()] + [Patch(color="#d5d5d5", label="bilinmiyor")],
-               loc="center right", fontsize=8, frameon=False)
-    hedef = f"{_ck(alan, 'raster')}/{kok}.png"
-    fig.savefig(hedef, dpi=170)
-    if onizleme:
-        _onizle(hedef)
+    kare_ = _kare_m(yer, dist)[0].bounds
+    analiz_paftasi(alan, dist, crs, (kare_[0], kare_[2], kare_[1], kare_[3]),
+                   lambda ax: b.plot(ax=ax, color=b["donem"].map(YAS_RENK).fillna("#c9c9c9"), linewidth=0, zorder=5, aspect=None), kok,
+                   [("alan", YAS_RENK[k], v) for k, v in YAS_DONEM.items()] + [("alan", "#c9c9c9", "bilinmiyor")], kaynak=WSF_ATIF + " · " + ATIF, bina=False, onizleme=onizleme)
     return b, t
 
 
@@ -5099,15 +5349,10 @@ def deprem_hasar(alan, yer, dist, Ss=None, stok=None, pga_g=None, boyut=250, yas
         print("Ağır hasar payı en yüksek hücreler (en az 20 bina):")
         print(il.assign(pay_binde=1000 * il["agir_payi"])[["hex_no", "bina", "pay_binde", "agir_yikik", "agir_dusuk", "agir_yuksek"]].round(1).to_string(index=False))
     print("⚠", HASAR_NOT)
-    fig = Figure(figsize=(6.2, 5.2), facecolor="white")
-    ax = fig.add_axes([0.01, 0.02, 0.82, 0.96])
-    hx.plot(ax=ax, column="agir_yikik", cmap="OrRd", edgecolor="white", linewidth=0.3, legend=True,
-            legend_kwds={"shrink": 0.6, "label": "beklenen ağır hasarlı ve yıkık bina (ortanca)"})
-    ax.set_axis_off()
-    hedef = f"{_ck(alan, 'raster')}/{kok}.png"
-    fig.savefig(hedef, dpi=160)
-    if onizleme:
-        _onizle(hedef)
+    from matplotlib import colormaps
+    en_ = max(float(hx["agir_payi"].max()) * 1000, 1e-6)
+    _hucre_harita(hx, [colormaps["OrRd"](0.08 + 0.9 * v * 1000 / en_) if np.isfinite(v) and n_ >= 20 else "#ebe8e1" for v, n_ in zip(hx["agir_payi"], hx["bina"])], kok, alan, dist,
+                  [("alan", "#ebe8e1", "20 binadan az")], ("OrRd", 0, en_, "1.000 binada ağır hasarlı ve yıkık (ortanca)"), onizleme=onizleme)
     return hx, oz
 
 
@@ -5409,8 +5654,11 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
     kn = np.zeros(z.shape, bool)
     kn[0], kn[-1], kn[:, 0], kn[:, -1] = kesik_kenar[0], kesik_kenar[1], kesik_kenar[2] | kn[:, 0], kesik_kenar[3] | kn[:, -1]
     kn = kn.ravel().astype(np.int64)
-    uzy, bas = np.zeros(z.size), np.nan_to_num(z.ravel(), nan=0.0)
-    for i in np.argsort(-np.nan_to_num(zf.ravel(), nan=-1e18), kind="stable"):
+    uzy, bas = np.zeros(z.size), np.nan_to_num(z.ravel(), nan=0.0).astype("float64")
+    cek = _cekirdek() if z.size > 40000 else {}
+    if "ozellik" in cek:
+        cek["ozellik"](_sira(zf, True), hedef, W, float(res), cnt, kn, uzy, bas)
+    for i in _sira(zf, True) if "ozellik" not in cek else ():
         h = hedef[i]
         if h >= 0:
             cnt[h] += cnt[i]
@@ -5462,6 +5710,7 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
     ana_derin = {q: np.zeros(z.size) for q in adlar}     # yalnız ana derelerin suyu (yan dere uyarısını ayırmak için)
     from shapely.geometry import LineString
     seviye = ([ana_kol_km2] if (A_km2[ic.reshape(z.shape)] >= ana_kol_km2).any() and ana_kol_km2 > drenaj_km2 else []) + [drenaj_km2]
+    sira_z = _sira(zf)
     for esik in seviye:
         yalniz_ana = esik != drenaj_km2                  # önce ana dereler, sonra bütün kollar
         drenaj = A_km2 >= esik
@@ -5469,9 +5718,12 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
         hr = _hand(zt, zf, hedef, drenaj, taban).ravel()
         er = _esik_yuksekligi(zt, zf, hedef, drenaj, taban).ravel() - esik_m if esik_m is not None else None
         ait = kol.copy()                                 # her hücrenin boşaldığı kol
-        for i in np.argsort(np.nan_to_num(zf.ravel(), nan=1e18), kind="stable"):
-            if ait[i] < 0 and hedef[i] >= 0:
-                ait[i] = ait[hedef[i]]
+        if "bos_yay" in cek:
+            ait = cek["bos_yay"](sira_z, hedef, ait)
+        else:
+            for i in sira_z:
+                if ait[i] < 0 and hedef[i] >= 0:
+                    ait[i] = ait[hedef[i]]
         sirali = np.argsort(ait, kind="stable")
         a_s = ait[sirali]
         su_h = {q: np.zeros(len(cikis) + 1) for q in adlar}
@@ -5784,23 +6036,11 @@ def taskin_guven(alan, yer, dist, senaryo=None, onizleme=True, **ayar):
           "2006'da eksik kalan mahalleleri yakalar ama az hasarlıları da ıslatır.")
     t.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_taskin_guven.csv", index=False, encoding="utf-8-sig")
     from matplotlib.colors import ListedColormap
-    from matplotlib.patches import Patch
     for s_, k_ in kat.items():
-        fig = Figure(figsize=(6.4, 5.4), facecolor="white")
-        ax = fig.add_axes([0.01, 0.02, 0.98, 0.9])
-        H, W = k_.dizi.shape
-        uz = (k_.transform.c, k_.transform.c + W * k_.transform.a, k_.transform.f + H * k_.transform.e, k_.transform.f)
-        ax.imshow(np.ma.masked_equal(k_.dizi, 0), extent=uz, cmap=ListedColormap([GUVEN_RENK[q] for q in (1, 2, 3)]), vmin=0.5, vmax=3.5,
-                  interpolation="nearest", zorder=1)
-        if len(b):
-            b.plot(ax=ax, color="#30343a", linewidth=0, alpha=0.45, zorder=2)
-        ax.set_xlim(uz[0], uz[1]), ax.set_ylim(uz[2], uz[3])
-        ax.set_axis_off()
-        fig.legend(handles=[Patch(color=GUVEN_RENK[q], label=GUVEN_AD[q]) for q in (3, 2, 1)], loc="upper center", ncol=3, fontsize=6.6, frameon=False)
-        hedef = f"{_ck(alan, 'raster')}/{alan}_{dist}_taskin_guven_{s_}.png"
-        fig.savefig(hedef, dpi=170)
-        if onizleme:
-            _onizle(hedef)
+        cm_ = ListedColormap([GUVEN_RENK[q] for q in (1, 2, 3)])
+        analiz_paftasi(alan, dist, k_.crs, k_.kapsam, lambda ax, d_=k_, c_=cm_: ax.imshow(np.ma.masked_equal(d_.dizi, 0), extent=d_.kapsam, cmap=c_, vmin=0.5, vmax=3.5,
+                       interpolation="nearest", zorder=1.2, alpha=0.88), f"{alan}_{dist}_taskin_guven_{s_}", [("alan", GUVEN_RENK[q], GUVEN_AD[q]) for q in (3, 2, 1)],
+                       kaynak=DEM_ATIF + " · GEDTM30 (CC BY 4.0) · " + ATIF, onizleme=onizleme)
     return kat, t
 
 
@@ -5998,22 +6238,14 @@ def kent_buyumesi(alan, yer, dist, onizleme=True):
     kok = f"{alan}_{dist}_buyume"
     t.to_csv(f"{_ck(alan, 'tablo')}/{kok}.csv", index=False, encoding="utf-8-sig")
     sc.to_csv(f"{_ck(alan, 'tablo')}/{kok}_secicilik.csv", index=False, encoding="utf-8-sig")
-    fig = Figure(figsize=(6.6, 5.8), facecolor="white")
-    ax = fig.add_axes([0.01, 0.02, 0.78, 0.96])
     from matplotlib.colors import ListedColormap
-    from matplotlib.patches import Patch
-    uzam = (k.transform.c, k.transform.c + W * k.transform.a, k.transform.f + H * k.transform.e, k.transform.f)
-    ax.imshow(np.ma.masked_equal(dn, 0), extent=uzam, cmap=ListedColormap([YAS_RENK[i] for i in range(1, 6)]), vmin=0.5, vmax=5.5, interpolation="nearest")
-    if kosul["taskin_ana"].any():
-        ax.contour(X, Y, kosul["taskin_ana"].astype(float), levels=[0.5], colors="#0b4f8a", linewidths=0.9)
-    ax.set_axis_off()
-    from matplotlib.lines import Line2D
-    fig.legend(handles=[Patch(color=YAS_RENK[i], label=a_) for i, a_ in YAS_DONEM.items()] + [Line2D([], [], color="#0b4f8a", label="ana dere taşkını")],
-               loc="center right", fontsize=7.5, frameon=False)
-    hedef = f"{_ck(alan, 'raster')}/{kok}.png"
-    fig.savefig(hedef, dpi=170)
-    if onizleme:
-        _onizle(hedef)
+
+    def ciz(ax):
+        ax.imshow(np.ma.masked_equal(dn, 0), extent=k.kapsam, cmap=ListedColormap([YAS_RENK[i] for i in range(1, 6)]), vmin=0.5, vmax=5.5, interpolation="nearest", zorder=1.2, alpha=0.88)
+        if kosul["taskin_ana"].any():
+            ax.contour(X, Y, kosul["taskin_ana"].astype(float), levels=[0.5], colors="#0b4f8a", linewidths=1.3, zorder=6)
+    analiz_paftasi(alan, dist, k.crs, k.kapsam, ciz, kok, [("alan", YAS_RENK[i], a_) for i, a_ in YAS_DONEM.items()] + [("çizgi", "#0b4f8a", "ana dere taşkını")],
+                   kaynak=WSF_ATIF + " · " + ATIF, bina=False, onizleme=onizleme)
     return t, sc, k
 
 
@@ -6193,22 +6425,15 @@ def hizmet_buyume(alan, yer, dist, tekrar=60, onizleme=True):
     dy.to_csv(f"{_ck(alan, 'tablo')}/{kok}_dayaniklilik.csv", index=False, encoding="utf-8-sig")
     q["hizmet_sayisi"] = sum((q[f"{t}_m"] <= HIZMET[t][1]).astype(int) for t in ("okul", "saglik", "park"))
     q.to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{kok}.geojson", driver="GeoJSON")
-    from matplotlib.lines import Line2D
-    renk = {0: "#b3392f", 1: "#e39a57", 2: "#a9c9a4", 3: "#2f7d6b"}
-    fig = Figure(figsize=(6.6, 5.8), facecolor="white")
-    ax = fig.add_axes([0.01, 0.02, 0.78, 0.96])
-    ax.scatter(q.geometry.x, q.geometry.y, s=np.clip(q["kisi"] / max(q["kisi"].quantile(0.95), 1e-9), 0.1, 1.5) * 5, c=q["hizmet_sayisi"].map(renk), linewidths=0)
-    if (dn == 1).any():
-        H, W = dn.shape
-        ax.contour(k.transform.c + (np.arange(W) + 0.5) * k.transform.a, k.transform.f + (np.arange(H) + 0.5) * k.transform.e, (dn == 1).astype(float),
-                   levels=[0.5], colors="#30343a", linewidths=0.35)
-    ax.set_aspect("equal"), ax.set_axis_off()
-    fig.legend(handles=[Line2D([], [], marker="o", ls="", color=renk[i], label=f"{i} / 3 hizmet yakın") for i in (3, 2, 1, 0)] +
-               [Line2D([], [], color="#30343a", lw=0.6, label="1985 yerleşimi")], loc="center right", fontsize=7.5, frameon=False)
-    hedef = f"{_ck(alan, 'raster')}/{kok}.png"
-    fig.savefig(hedef, dpi=170)
-    if onizleme:
-        _onizle(hedef)
+    renk = {0: "#b3392f", 1: "#efb052", 2: "#7fb7d6", 3: "#1d5f8a"}
+    X_, Y_ = k.transform.c + (np.arange(dn.shape[1]) + 0.5) * k.transform.a, k.transform.f + (np.arange(dn.shape[0]) + 0.5) * k.transform.e
+
+    def ciz(ax):
+        ax.scatter(q.geometry.x, q.geometry.y, s=np.clip(q["kisi"] / max(q["kisi"].quantile(0.95), 1e-9), 0.15, 1.5) * 9, c=q["hizmet_sayisi"].map(renk), linewidths=0, zorder=5)
+        if (dn == 1).any():
+            ax.contour(X_, Y_, (dn == 1).astype(float), levels=[0.5], colors=PAFTA["murekkep"], linewidths=0.7, zorder=6)
+    analiz_paftasi(alan, dist, k.crs, k.kapsam, ciz, kok, [("nokta", renk[i], f"{i} / 3 hizmet yakın") for i in (3, 2, 1, 0)] + [("çizgi", PAFTA["murekkep"], "1985 yerleşimi")],
+                   kaynak=NUFUS_ATIF + " · " + ATIF, bina=False, onizleme=onizleme)
     return t_, dy, q
 
 
@@ -6412,20 +6637,16 @@ def sondaj_onerisi(alan, yer, dist, n=10, hx=None, menzil_m=SONDAJ_MENZIL, boyut
     if eksik:
         print("⚠ Okunamayan engel katmanı:", ", ".join(eksik))
     print("⚠", SONDAJ_NOT)
-    fig = Figure(figsize=(6.2, 6.2), facecolor="white")
-    ax = fig.add_axes([0.01, 0.01, 0.98, 0.98])
-    W_ = W / W.max()
     from matplotlib import colormaps
-    hx.plot(ax=ax, color=[colormaps["YlOrBr"](0.05 + 0.6 * v) for v in W_], edgecolor="white", linewidth=0.3)
-    ax.scatter(t.geometry.x, t.geometry.y, s=46, c="#12324a", edgecolors="white", linewidths=1, zorder=3)
-    for q in t.itertuples():
-        ax.annotate(q.oneri, (q.geometry.x, q.geometry.y), xytext=(6, 5), textcoords="offset points", fontsize=8, color="#12324a", zorder=4)
-    ax.set_aspect("equal")
-    ax.set_axis_off()
-    hedef = f"{_ck(alan, 'raster')}/{kok}.png"
-    fig.savefig(hedef, dpi=160)
-    if onizleme:
-        _onizle(hedef)
+    W_ = W / W.max()
+
+    def ust(ax):
+        ax.scatter(t.geometry.x, t.geometry.y, s=52, c="#12324a", edgecolors="white", linewidths=1.2, zorder=7)
+        for q in t.itertuples():
+            ax.annotate(q.oneri, (q.geometry.x, q.geometry.y), xytext=(6, 5), textcoords="offset points", fontsize=8, fontweight="bold", color="#12324a", zorder=8,
+                        path_effects=[_pe.withStroke(linewidth=2, foreground="white")])
+    _hucre_harita(hx, [colormaps["YlOrBr"](0.05 + 0.6 * v) for v in W_], kok, alan, dist, [("nokta", "#12324a", "önerilen sondaj"), ("alan", colormaps["YlOrBr"](0.6), "bilgi ihtiyacı yüksek"),
+                  ("alan", colormaps["YlOrBr"](0.08), "bilgi ihtiyacı düşük")], ust=ust, onizleme=onizleme)
     return t, egri
 
 
@@ -6736,14 +6957,8 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
     hx.drop(columns="geometry").to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_sentez.csv", index=False, encoding="utf-8-sig")
     kt.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_rehber.csv", index=False, encoding="utf-8-sig")
     mat.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_matris.csv", encoding="utf-8-sig")
-    fig = Figure(figsize=(5.2, 5.2), facecolor="white")
-    ax = fig.add_axes([0.02, 0.02, 0.96, 0.96])
-    hx.plot(ax=ax, color=hx["oncelik"].map(ONCELIK_RENK), edgecolor="white", linewidth=0.3)
-    ax.set_axis_off()
-    hedef = f"{_ck(alan, 'raster')}/{alan}_{dist}_oncelik.png"
-    fig.savefig(hedef, dpi=160)
-    if onizleme:
-        _onizle(hedef)
+    _hucre_harita(hx, hx["oncelik"].map(ONCELIK_RENK), f"{alan}_{dist}_oncelik", alan, dist,
+                  [("alan", ONCELIK_RENK[q], q) for q in ("çok yüksek", "yüksek", "orta", "düşük", "boş") if (hx["oncelik"] == q).any()], onizleme=onizleme)
     return hx, mat, kt
 
 
@@ -7589,13 +7804,9 @@ def puruzluluk(alan, yer, dist, boyut=250, ruzgar=None, yon_sayisi=8, kat_m=3.0,
     print("Davenport sınıfları:", d["davenport"].value_counts().sort_index().to_dict())
     print("⚠", PURUZ_NOT)
     if onizleme:
-        fig = Figure(figsize=(5.2, 5.2), facecolor="white")
-        ax = fig.add_axes([0.02, 0.02, 0.96, 0.96])
-        hx.plot(ax=ax, column="z0_m", cmap="YlGnBu", missing_kwds={"color": "#f4f2ec"}, edgecolor="white", linewidth=0.3)
-        ax.set_axis_off()
-        hedef = f"{_ck(alan, 'raster')}/{alan}_{dist}_z0.png"
-        fig.savefig(hedef, dpi=160)
-        _onizle(hedef)
+        from matplotlib import colormaps
+        en_ = max(float(np.nanmax(hx["z0_m"])), 1e-6)
+        _hucre_harita(hx, [colormaps["YlGnBu"](v / en_) if np.isfinite(v) else "#f1efe9" for v in hx["z0_m"]], f"{alan}_{dist}_z0", alan, dist, skala=("YlGnBu", 0, en_, "pürüzlülük boyu z0 (m)"))
     return hx
 
 

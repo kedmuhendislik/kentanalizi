@@ -1,5 +1,13 @@
 # Sürümler
 
+## 0.39.0 — analiz haritaları ve hız
+- `analiz_paftasi`: bütün analiz haritaları ortak paftada. Kabartma dokusu, su, yol ve bina altlığı; başlık, lejant, renk ölçeği, ölçek çubuğu, kuzey, kaynak.
+- `kalite("ekran" | "yuksek" | "baski")`: varsayılan posterler 2160 px, analiz haritaları 2838 px; baskıda PDF de yazılır.
+- Havza hesabının döngüleri derlenir (numba varsa); sonuç Python yoluyla bire bir aynıdır, testle denetlenir.
+- Katman, raster ve bina verisi oturum boyunca bellekte tutulur; dosya değişirse yeniden okunur. `bellek_temizle()` boşaltır.
+- Renkler renk körlüğüne göre denetlendi; bitki örtüsü kırmızı–yeşil yerine tek renkli, öncelik ve hizmet haritalarının tonları ayrıştırıldı.
+- Deprem haritası bina sayısını değil ağır hasar payını gösterir.
+
 ## 0.38.1
 - Aynı yerin daha geniş önbelleği varsa OSM katmanları ondan kesilir; küçük alan için yeniden indirme beklenmez.
 - Geniş alanlı posterler (desen, odak, büyüme, hizmet) kadrajı kente kurar, köyler dışarıda kalır; `kadraj="kare"` eski görünümü verir.

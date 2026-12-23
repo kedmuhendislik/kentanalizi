@@ -140,6 +140,7 @@ ka.harita(ALAN, YER, R)
 | `kent_buyumesi(alan, yer, dist)`, `buyume_poster` | Kentin hangi dönemde hangi yöne, hangi zemine ve taşkın alanına büyüdüğü; büyüme halkaları posteri |
 | `hizmet_buyume(alan, yer, dist)`, `hizmet_poster` | Yeni yerler okula, sağlığa, parka eskiler kadar yakın mı? Eksik harita verisine karşı sınanır |
 | `desen_poster`, `kabartma_poster(alan, "Batman, Türkiye")`, `ufuk_poster`, `odak_poster`, `iki_olcek`, `kutle(veri="donem")` | Yazısız görsel diller: desen, kabartma, dağ–kent ufku, odak ağı, iki ölçek, veriyle renklenen kütle |
+| `kalite("baski")`, `analiz_paftasi`, `bellek_temizle` | Çıktı niteliği, analiz haritalarının ortak paftası, oturum belleği |
 | `vaka_verisi_yukle(alan, yer)` | Yayımlanmış sondaj ve laboratuvar verisini klasöre yazar (Batman: 8 kuyu) |
 | `taskin_poster`, `sondaj_poster`, `konum_haritasi` | Yazısız posterler: su derinliği, sondaj halkaları, posterin konumu |
 | `sondaj_onerisi(alan, yer, dist, n=10)` / `sondaj_onerisi_harita(t, hx)` | **Sondaj yeri önerisi**: yer, derinlik, deney ve kararlılık; KML ve GeoJSON |

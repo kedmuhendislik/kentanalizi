@@ -357,6 +357,8 @@ ADIMLAR += [
     ("vaka_verisi", lambda: _vaka_verisi()),
     ("arazi_modeli_ve_sinama", lambda: _arazi_sinama()),
     ("onbellek_kesme", lambda: _onbellek_kesme()),
+    ("derlenmis_cekirdek", lambda: _derlenmis_cekirdek()),
+    ("bellek_ve_kalite", lambda: _bellek()),
     ("bina_yasi", lambda: _bina_yasi()),
     ("deprem_hasar", lambda: _deprem_hasar()),
     ("taskin_sondaj_konum_poster", lambda: _yeni_posterler()),
@@ -670,6 +672,49 @@ def _arazi_sinama():
     e_ = ka._esik_yuksekligi(z_, zf_, hd_, dr_, z_)
     ok = np.isfinite(e_[1, 10:14])
     assert (~ok | (e_[1, 10:14] > 3)).all(), e_[1, 10:14]
+
+
+def _derlenmis_cekirdek():
+    """Derlenmiş havza döngüleri Python yoluyla bire bir aynı sonucu vermeli."""
+    from scipy.ndimage import gaussian_filter as gf
+    rg = np.random.default_rng(7)
+    z_ = gf(rg.normal(size=(260, 240)), 6) * 60 + np.linspace(80, 0, 240)[None, :]
+    z_[100:110, 50:58] = np.nan
+    if "doldur" not in ka._cekirdek():
+        print("numba yok; Python yolu kullanılıyor")
+        return
+    def kos():
+        f = ka._priority_flood(z_)
+        a_, h_ = ka._akis(f, ka._d8(f, 30))
+        return f, a_, h_, ka._hand(z_, f, h_, a_ > 200)
+    hizli = kos()
+    sakli = dict(ka._DERLI)
+    ka._DERLI.clear(), ka._DERLI.update(yok=True)
+    try:
+        yavas = kos()
+    finally:
+        ka._DERLI.clear(), ka._DERLI.update(sakli)
+    for u, v in zip(hizli, yavas):
+        assert np.array_equal(u, v, equal_nan=True)
+
+
+def _bellek():
+    a1 = ka.getir(A, Y, R, "bina")
+    a1["yeni_sutun"] = 1                                 # dönen kopya değişse de bellek bozulmaz
+    assert "yeni_sutun" not in ka.getir(A, Y, R, "bina").columns
+    f = ka._vy(A, R, "_bellek", "tif")
+    ka._raster_yaz(f, np.ones((5, 5), "float32"), from_origin(0, 0, 1, 1), utm)
+    q = ka._raster_oku(f)[0]
+    q[:] = 9
+    assert ka._raster_oku(f)[0].max() == 1
+    ka._raster_yaz(f, np.full((6, 6), 3, "float32"), from_origin(0, 0, 1, 1), utm)      # dosya değişince yeniden okunur
+    assert ka._raster_oku(f)[0].shape == (6, 6)
+    for d_, kat in (("ekran", 1), ("yuksek", 2)):
+        ka.kalite(d_)
+        assert ka._dpi(ka.Figure(figsize=(3.6, 4.8))) == 300 * kat
+    assert ka._dpi(ka.Figure(figsize=(16.5, 23.4))) == 300
+    ka.bellek_temizle()
+    assert not ka._BELLEK
 
 
 def _onbellek_kesme():
