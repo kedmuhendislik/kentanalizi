@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.40.1"
+SURUM = "0.41.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -582,6 +582,10 @@ FORMATLAR = {               # genişlik, yükseklik, birim
     "A4":    (210, 297, "mm"),
     "A3":    (297, 420, "mm"),
     "A2":    (420, 594, "mm"),
+    "24x36": (609.6, 914.4, "mm"),  # satış ölçüleri (inç)
+    "18x24": (457.2, 609.6, "mm"),
+    "16x20": (406.4, 508.0, "mm"),
+    "11x14": (279.4, 355.6, "mm"),
 }
 
 
@@ -9985,3 +9989,301 @@ def golge_matrisi(alan, yer, dist, tarihler=("03-21", "06-21", "12-21"), saatler
     print(f"→ {ad}.svg | .pdf | .png")
     print("⚠", GOLGE_GORSEL_NOT)
     return ad
+
+
+# ================================================================ ÜRÜN HATTI: satışa hazır dijital baskı paketleri
+# Yalnız ticari kullanıma açık veri kullanılır: OpenStreetMap (ODbL; atıf zorunlu) ve WSF Evolution (CC BY 4.0). Esri uydu görüntüsü girmez.
+URUN_ATIF = "Map data © OpenStreetMap contributors (ODbL), openstreetmap.org/copyright · WSF Evolution © DLR (CC BY 4.0), modified"
+URUN_BOY = ("24x36", "18x24", "16x20", "11x14", "A2")    # beş çerçeve oranı: 2:3, 3:4, 4:5, 11:14, ISO
+URUN_SINIR_MB = 20.0                                     # pazar yerinin dosya başına sınırı (Etsy: 5 dosya, her biri en çok 20 MB)
+YIL_PALET = {
+    "gece": {"zemin": "#131a26", "yol": "#1d2736", "atif": "#8c97a8", "var": "#efe3c8", "yeni": "#f0a63a", "sonra": "#2a3649"},
+    "kagit": {"zemin": "#f2ede2", "yol": "#e5dece", "atif": "#7b7263", "var": "#20262e", "yeni": "#c8472b", "sonra": "#d9d1c0"},
+    "cini": {"zemin": "#0f4a52", "yol": "#175a62", "atif": "#a5c6c4", "var": "#f3ead6", "yeni": "#f2b84b", "sonra": "#22666d"}}
+URUN_TUR = {
+    "yil": {"palet": YIL_PALET, "baslik": "{kent} Map {yil} Print, City the Year You Were Born, Birth Year Gift, Printable Wall Art, Digital Download",
+            "etiket": ["{kent} map", "{kent} print", "{kent} wall art", "{kent} gift", "{kent} poster", "born in {yil}", "{yil} birthday gift", "birth year map",
+                       "city map print", "hometown gift", "printable map", "housewarming gift", "map wall art", "modern map art", "digital download", "urban growth map"],
+            "anlat": "{kent} around {yil}. The strongest colour marks today's buildings on land that was already built up by {yil}; the accent colour marks land that was being built on "
+                     "around {yil}; everything the city added later stays in the background."},
+    "yas": {"palet": YAS_PALET, "baslik": "{kent} City Growth Map Print, Every Building Coloured by Era, Printable Wall Art, Architecture Gift, Digital Download",
+            "etiket": ["{kent} map", "{kent} print", "{kent} wall art", "{kent} gift", "{kent} poster", "city growth map", "architecture gift", "urban planner gift",
+                       "city map print", "building age map", "printable map", "housewarming gift", "map wall art", "data art print", "digital download", "hometown gift"],
+            "anlat": "How {kent} grew. Every building takes the colour of the period in which its land was first built on: up to 1985, then through the 1990s and 2000s to 2015."}}
+
+
+def _urun_ciz(alan, yer, dist, tur, palet, format, yil=None):
+    """Satış tasarımını verilen ölçüde çizer (yazısız; yalnız zorunlu atıf) → fig."""
+    p = URUN_TUR[tur]["palet"][palet]
+    fig, ax, _p, crs, olcek = _tuval(yer, dist, format, p["zemin"])
+    b, yol, _su = _gorsel_katmanlar(alan, yer, dist, crs)
+    y = _yil_nokta(yerlesim_yili(alan, yer, dist), b.geometry.centroid.x, b.geometry.centroid.y)
+    if tur == "yil":
+        renk = np.where(y <= yil, p["var"], p["sonra"]).astype(object)      # tarihsiz bina (2015 sonrası) arka planda kalır
+        if yil > 1985:                                                       # 1985 ilk yıl: o yıla ait artış bilinmez
+            renk[(y <= yil) & (y > yil - 2)] = p["yeni"]
+        q = {**p, "bina": p["sonra"]}
+    else:
+        renk, q = [p["donem"].get(int(k), p["bina"]) for k in _donem(y)], p
+    _kent_ciz(ax, b, yol, q, olcek, list(renk))
+    _atif_yaz(fig, URUN_ATIF, p["atif"], olcek * 0.72)
+    return fig
+
+
+def _resim(fig, dpi):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from PIL import Image
+    fig.set_dpi(dpi)
+    t = FigureCanvasAgg(fig)
+    t.draw()
+    return Image.fromarray(np.asarray(t.buffer_rgba())[..., :3].copy())
+
+
+def _jpg_yaz(im, yol, dpi, sinir_mb=URUN_SINIR_MB):
+    """Sınırın altına inene kadar önce sıkıştırmayı, sonra çözünürlüğü düşürür → (MB, dpi)."""
+    from PIL import Image, ImageCms
+    import io
+    renk = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    while True:
+        for nit in (94, 90, 86, 82):
+            t = io.BytesIO()
+            im.save(t, "JPEG", quality=nit, subsampling=0, dpi=(dpi, dpi), icc_profile=renk)
+            if t.tell() < 0.97 * sinir_mb * 1e6:
+                _guvenli_yaz(yol, lambda g: open(g, "wb").write(t.getvalue()))
+                return t.tell() / 1e6, dpi
+        yeni = int(dpi * 0.85)
+        im = im.resize((round(im.width * yeni / dpi), round(im.height * yeni / dpi)), Image.LANCZOS)
+        dpi = yeni
+
+
+def _duvar(im, boy=2000):
+    """Vitrin görseli: baskı, duvarda ince çerçevede."""
+    from PIL import Image, ImageDraw, ImageFilter
+    W, H = boy, int(boy * 1.25)
+    g = np.linspace(0, 1, H)[:, None, None]
+    d = np.array([226, 222, 214.0]) * (1 - g) + np.array([206, 201, 192.0]) * g
+    duv = Image.fromarray(np.broadcast_to(d, (H, W, 3)).astype("uint8"))
+    h = int(H * 0.70)
+    w = int(h * im.width / im.height)
+    ky = int(0.012 * W)
+    ps = int(0.05 * W)                                   # paspartu
+    tw, th = w + 2 * (ps + ky), h + 2 * (ps + ky)
+    x, y = (W - tw) // 2, int((H - th) * 0.45)
+    k = 4
+    gol = Image.new("L", (W // k, H // k), 0)
+    ImageDraw.Draw(gol).rectangle([(x + 0.012 * W) / k, (y + 0.022 * W) / k, (x + tw + 0.012 * W) / k, (y + th + 0.022 * W) / k], fill=120)
+    gol = gol.filter(ImageFilter.GaussianBlur(0.014 * W / k)).resize((W, H), Image.BILINEAR)
+    duv.paste((60, 54, 46), (0, 0), gol)
+    c = ImageDraw.Draw(duv)
+    c.rectangle([x, y, x + tw, y + th], fill="#2b2622")
+    c.rectangle([x + ky, y + ky, x + tw - ky, y + th - ky], fill="#faf8f3")
+    duv.paste(im.resize((w, h), Image.LANCZOS), (x + ky + ps, y + ky + ps))
+    return duv
+
+
+URUN_MARKA = {"batman": "DC Comics markası; ilan kaldırılabilir"}      # adı tescilli markayla çakışan kentler: ilan otomatik taramaya takılır
+
+
+def _sade_ad(kent, ayrac=""):
+    import unicodedata
+    a = "".join(q for q in unicodedata.normalize("NFKD", kent.replace("ı", "i")) if q.isascii() and (q.isalnum() or q in " -"))
+    return _re.sub(r"[ -]+", ayrac, a.strip()).lower()[:30]
+
+
+def ilan_metni(kent, tur="yil", yil=None, boylar=None):
+    """Satış ilanının başlığı (≤140), etiketleri (13 adet, ≤20 karakter) ve açıklaması → sözlük. İngilizce; yalnız dosyada gerçekten olanı söyler."""
+    t = URUN_TUR[tur]
+    f = lambda q: q.format(kent=kent, yil=yil)
+    bas = f(t["baslik"])
+    while len(bas) > 140:
+        bas = bas.rsplit(", ", 1)[0]
+    et = [e for e in dict.fromkeys(f(q).lower() for q in t["etiket"]) if len(e) <= 20][:13]
+    bo = {"24x36": "24x36 in (2:3; also 20x30, 16x24, 12x18, 8x12)", "18x24": "18x24 in (3:4; also 12x16, 9x12, 6x8)",
+          "16x20": "16x20 in (4:5; also 8x10)", "11x14": "11x14 in", "A2": "A2 (ISO; also A3, A4, A5)"}
+    ac = [f(t["anlat"]), "", "WHAT YOU GET", "High-resolution JPG files, one for each frame ratio:"]
+    ac += [f"- {bo[b]}" + (f", {boylar[b]} dpi" if isinstance(boylar, dict) else "") for b in (boylar or URUN_BOY)]
+    ac += ["", "This is a digital download. No physical item is shipped. The map carries no title, so it suits any room; a small data credit is printed in the corner.",
+           "", "ABOUT THE DATA",
+           "Building outlines are today's OpenStreetMap data. Dates come from a satellite record of when land was first built up (1985 to 2015, 30 m resolution). "
+           "They describe the land, not the construction permit of a single building, and can be off by a few years.",
+           "", "Personal use. Map data © OpenStreetMap contributors, available under the Open Database Licence: openstreetmap.org/copyright. "
+           "Settlement years: World Settlement Footprint Evolution © DLR, CC BY 4.0, resampled and recoloured."]
+    return {"baslik": bas, "etiketler": et, "aciklama": "\n".join(ac)}
+
+
+def urun_uygun(alan, yer, dist=3000, tur="yil", yil=None):
+    """Bu kent satılacak nitelikte bir harita verir mi? → (uygun, ölçüler, gerekçe). Eksik çizilmiş ya da tek dönemlik kent elenir."""
+    b = getir(alan, yer, dist, "bina")
+    tm = _osm_tamlik(alan, yer, dist)
+    crs = _kare_m(yer, dist)[1]
+    c = b.to_crs(crs).representative_point()
+    y = _yil_nokta(yerlesim_yili(alan, yer, dist), c.x, c.y)
+    d = _donem(y)
+    pay = np.bincount(d[d > 0], minlength=6)[1:] / max((d > 0).sum(), 1)
+    cesit = float(np.exp(-(pay[pay > 0] * np.log(pay[pay > 0])).sum())) if pay.sum() else 0.0      # etkin dönem sayısı
+    o = {"bina": len(b), "tamlik": round(tm, 2), "etkin_donem": round(cesit, 1)}
+    ned = []
+    if len(b) < 1500:
+        ned.append(f"yalnız {len(b)} bina")
+    if tm < 0.8:
+        ned.append(f"bina haritası eksik (%{100 * tm:.0f})")
+    if tur == "yas" and cesit < 2.2:
+        ned.append(f"renk çeşidi az ({cesit:.1f} etkin dönem)")
+    if tur == "yil":
+        o["o_yil_var"] = round(float(np.mean(y <= yil)), 2)
+        if not 0.12 <= o["o_yil_var"] <= 0.92:
+            ned.append(f"{yil}'da binaların %{100 * o['o_yil_var']:.0f}'i var; karşıtlık zayıf")
+    return not ned, o, "; ".join(ned)
+
+
+def _urun_ad(kent, tur, yil, palet, dist):
+    return "_".join(q for q in (_sade_ad(kent, "-"), tur, str(yil) if yil else "", palet, str(dist)) if q)
+
+
+def urun_paketi(alan, yer, kent, dist=3000, tur="yil", yil=1990, palet=None, boylar=URUN_BOY, dpi=300, zorla=False, onizleme=True):
+    """Satışa hazır dijital baskı paketi: beş çerçeve oranında JPG + vitrin görselleri + ilan metni + düzenlenebilir PDF → klasör yolu.
+
+    kent: ilanda görünecek ad (İngilizce yazımıyla) · tur: "yil" (o yılki kent; 1985–2015) | "yas" (büyüme dönemleri)
+    palet: yil → gece | kagit | cini; yas → tortu | deniz · Kaliteyi geçmeyen kent üretilmez (zorla=True ile üretilir).
+    """
+    import json
+    if tur not in URUN_TUR:
+        raise ValueError(f"tur: {', '.join(URUN_TUR)}")
+    if tur == "yil" and not 1985 <= int(yil) <= 2015:
+        raise ValueError("yil 1985–2015 arasında olmalı; uydu kaydı bu aralığı kapsar.")
+    pl = URUN_TUR[tur]["palet"]
+    palet = palet or next(iter(pl))
+    if palet not in pl:
+        raise ValueError(f"palet: {', '.join(pl)}")
+    yil = int(yil) if tur == "yil" else None
+    iyi, olcu, neden = urun_uygun(alan, yer, dist, tur, yil)
+    if not iyi and not zorla:
+        raise ValueError(f"{kent} bu ürüne uygun değil: {neden}")
+    kok = _urun_ad(kent, tur, yil, palet, dist)
+    kl = f"{_ck(alan, 'urun')}/{kok}"
+    for q in ("satis", "vitrin"):
+        os.makedirs(f"{kl}/{q}", exist_ok=True)
+    kayit, ana = {}, None
+    for bo in boylar:
+        fig = _urun_ciz(alan, yer, dist, tur, palet, bo, yil)
+        im = _resim(fig, dpi)
+        mb, d_ = _jpg_yaz(im, f"{kl}/satis/{kok}_{bo}.jpg", dpi)
+        kayit[bo] = {"mb": round(mb, 1), "dpi": d_}
+        if ana is None or bo == "18x24":
+            ana = im
+        if bo == boylar[-1]:
+            fig.savefig(f"{kl}/{kok}_{bo}_duzenlenebilir.pdf", facecolor=pl[palet]["zemin"])
+        del fig, im
+    from PIL import Image
+    v = f"{kl}/vitrin/{kok}"
+    _duvar(ana).save(f"{v}_1_duvar.jpg", quality=90)
+    k = ana.copy()
+    k.thumbnail((2000, 2700), Image.LANCZOS)
+    k.save(f"{v}_2_tam.jpg", quality=90)
+    n = min(2000, ana.width, ana.height)                 # en yoğun köşe değil, tam orta: gerçek baskı ayrıntısı
+    ana.crop(((ana.width - n) // 2, (ana.height - n) // 2, (ana.width + n) // 2, (ana.height + n) // 2)).save(f"{v}_3_ayrinti.jpg", quality=90)
+    ilan = ilan_metni(kent, tur, yil, {q: kayit[q]["dpi"] for q in boylar})
+    _guvenli_yaz(f"{kl}/ilan.txt", lambda g: open(g, "w", encoding="utf-8").write(
+        "BAŞLIK\n" + ilan["baslik"] + "\n\nETİKETLER\n" + ", ".join(ilan["etiketler"]) + "\n\nAÇIKLAMA\n" + ilan["aciklama"] + "\n"))
+    _guvenli_yaz(f"{kl}/paket.json", lambda g: open(g, "w", encoding="utf-8").write(json.dumps(
+        {"kent": kent, "tur": tur, "yil": yil, "palet": palet, "dist": dist, "yer": list(yer), "surum": SURUM, "olculer": olcu, "dosyalar": kayit, "ilan": ilan},
+        ensure_ascii=False, indent=1)))
+    sorun = urun_denetimi(kl)
+    print(f"{kent} · {tur}{' ' + str(yil) if yil else ''} · {palet}: " + ", ".join(f"{q} {w['mb']} MB/{w['dpi']} dpi" for q, w in kayit.items()) +
+          (" · denetim geçti" if not sorun else " · ⚠ " + "; ".join(sorun)))
+    if onizleme:
+        try:
+            from IPython.display import Image as _I, display
+            display(_I(f"{v}_1_duvar.jpg", width=360))
+        except Exception:
+            pass
+    return kl
+
+
+def urun_denetimi(klasor):
+    """Paketi yayından önce denetler: dosya sayısı, boyut, çözünürlük, oran, renk profili, ad ve ilan sınırları → sorun listesi (boşsa hazır)."""
+    import json
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    s_ = []
+    try:
+        k = json.load(open(f"{klasor}/paket.json", encoding="utf-8"))
+    except Exception:
+        return ["paket yarım kalmış; yeniden üretin"]
+    f = sorted(q for q in os.listdir(f"{klasor}/satis") if q.endswith(".jpg"))
+    if len(f) != len(k["dosyalar"]):
+        s_.append(f"{len(k['dosyalar'])} dosya beklenirken {len(f)} var")
+    if len(f) > 5:
+        s_.append("5 dosyadan fazla")
+    for q in f:
+        y = f"{klasor}/satis/{q}"
+        if os.path.getsize(y) > URUN_SINIR_MB * 1e6:
+            s_.append(f"{q} {URUN_SINIR_MB:.0f} MB sınırını aşıyor")
+        if len(q) > 70:
+            s_.append(f"{q}: ad 70 karakterden uzun")
+        try:
+            with Image.open(y) as im:
+                bo = q[:-4].rsplit("_", 1)[1]
+                w, h, _ = FORMATLAR[bo]
+                d = im.width / (w / 25.4)
+                if d < 145:
+                    s_.append(f"{bo} yalnız {d:.0f} dpi; baskıda bulanık çıkar")
+                if abs(im.width / im.height - w / h) > 0.003:
+                    s_.append(f"{bo} oranı bozuk")
+                if not im.info.get("icc_profile"):
+                    s_.append(f"{bo} renk profilsiz")
+        except Exception as ex:
+            s_.append(f"{q} açılmıyor ({type(ex).__name__})")
+    i = k["ilan"]
+    if len(i["baslik"]) > 140 or len(i["etiketler"]) > 13 or any(len(e) > 20 for e in i["etiketler"]):
+        s_.append("ilan metni sınırı aşıyor")
+    if len(i["etiketler"]) < 13:
+        s_.append(f"etiket {len(i['etiketler'])}/13")
+    if _sade_ad(k["kent"]) in URUN_MARKA:
+        s_.append(f"kent adı marka riski taşıyor: {URUN_MARKA[_sade_ad(k['kent'])]}")
+    if "openstreetmap.org/copyright" not in i["aciklama"]:
+        s_.append("veri atfı ilanda yok")
+    return s_
+
+
+def urun_hatti(kentler, dist=3000, tur="yil", yillar=(1985, 1990, 1995, 2000), palet=None, boylar=URUN_BOY, dpi=300):
+    """Çok kentli üretim: veriyi indirir, uygun olmayanı eler, paketleri yapar, ortak kataloğa yazar → tablo.
+
+    kentler: {"Austin": (30.2672, -97.7431), ...} · Yarıda kesilirse yeniden çalıştırın; biten paketler atlanır, bir kentin hatası ötekileri durdurmaz.
+    """
+    import gc, json
+    sat = []
+    for kent, yer in kentler.items():
+        sade = _sade_ad(kent)
+        for y in (yillar if tur == "yil" else (None,)):
+            d = {"kent": kent, "tur": tur, "yil": y, "durum": "", "klasor": "", "not": ""}
+            try:
+                iyi, olcu, neden = urun_uygun(sade, yer, dist, tur, y)
+                d.update(olcu)
+                if not iyi:
+                    d.update({"durum": "elendi", "not": neden})
+                else:
+                    pl = palet or next(iter(URUN_TUR[tur]["palet"]))
+                    kl = f"{_ck(sade, 'urun')}/{_urun_ad(kent, tur, y, pl, dist)}"
+                    try:
+                        bitti = set(json.load(open(f"{kl}/paket.json", encoding="utf-8"))["dosyalar"]) == set(boylar) and not urun_denetimi(kl)
+                    except Exception:
+                        bitti = False
+                    if not bitti:
+                        urun_paketi(sade, yer, kent, dist, tur, y or 1990, pl, boylar, dpi, onizleme=False)
+                    sorun = urun_denetimi(kl)
+                    d.update({"durum": "hazır" if not sorun else "sorunlu", "klasor": kl, "not": "; ".join(sorun)})
+            except Exception as ex:
+                d.update({"durum": "hata", "not": f"{type(ex).__name__}: {ex}"[:160]})
+            sat.append(d)
+            gc.collect()
+        bellek_temizle()
+    t = pd.DataFrame(sat)
+    kat = f"{CIKTI}/urun_katalogu.csv"
+    if os.path.exists(kat):
+        t = pd.concat([pd.read_csv(kat, encoding="utf-8-sig"), t]).drop_duplicates(["kent", "tur", "yil"], keep="last")
+    _guvenli_yaz(kat, lambda g: t.to_csv(g, index=False, encoding="utf-8-sig"))
+    y_ = pd.DataFrame(sat)
+    print("\n" + y_.drop(columns="klasor").to_string(index=False))
+    print(f"\nHazır {int((y_['durum'] == 'hazır').sum())} paket · elenen {int((y_['durum'] == 'elendi').sum())} · hata {int((y_['durum'] == 'hata').sum())} · katalog: {kat}")
+    return y_

@@ -358,6 +358,7 @@ ADIMLAR += [
     ("arazi_modeli_ve_sinama", lambda: _arazi_sinama()),
     ("onbellek_kesme", lambda: _onbellek_kesme()),
     ("veri_katmani", lambda: _veri_katmani()),
+    ("urun_hatti", lambda: _urun_hatti()),
     ("derlenmis_cekirdek", lambda: _derlenmis_cekirdek()),
     ("bellek_ve_kalite", lambda: _bellek()),
     ("bina_yasi", lambda: _bina_yasi()),
@@ -673,6 +674,66 @@ def _arazi_sinama():
     e_ = ka._esik_yuksekligi(z_, zf_, hd_, dr_, z_)
     ok = np.isfinite(e_[1, 10:14])
     assert (~ok | (e_[1, 10:14] > 3)).all(), e_[1, 10:14]
+
+
+def _urun_hatti():
+    """Satış paketi: boyut ve oran, ilan sınırları, marka uyarısı, bozulmuş paketin yakalanması, kaldığı yerden sürme."""
+    import json
+    from PIL import Image
+    yol_ = ka._vy(A, R, "yerlesim_yili", "tif")
+    tr_, sh_, crs_, _ = ka._izgara(Y, R, 30)
+    ka._raster_yaz(yol_, np.broadcast_to(np.linspace(1985, 2015, sh_[1]).round(), sh_).astype("float32"), tr_, crs_)
+    try:
+        _urun_hatti_sina(json, Image)
+    finally:
+        os.remove(yol_)
+
+
+def _urun_hatti_sina(json, Image):
+    k = ka.urun_paketi(A, Y, "Test City", R, "yil", 2000, boylar=("11x14",), dpi=150, zorla=True, onizleme=False)
+    assert ka.urun_denetimi(k) == [], ka.urun_denetimi(k)
+    f = [f"{k}/satis/{q}" for q in os.listdir(f"{k}/satis")][0]
+    im = Image.open(f)
+    assert abs(im.width - 1650) <= 1 and abs(im.height - 2100) <= 1 and round(im.info["dpi"][0]) == 150
+    gurultu = Image.fromarray(np.random.default_rng(1).integers(0, 255, (900, 700, 3), dtype="uint8"))
+    mb, d = ka._jpg_yaz(gurultu, f"{k}/satis/x.jpg", 300, sinir_mb=0.5)
+    assert mb <= 0.5 and d < 300                          # sınıra sığana kadar küçülür
+    assert ka.urun_denetimi(k)                            # fazladan dosya yakalanır
+    os.remove(f"{k}/satis/x.jpg")
+    for kent in ("İstanbul", "San Francisco", "Llanfairpwllgwyngyll"):
+        for tur in ka.URUN_TUR:
+            i = ka.ilan_metni(kent, tur, 1990)
+            assert len(i["baslik"]) <= 140 and len(i["etiketler"]) <= 13 and all(len(e) <= 20 for e in i["etiketler"]), (kent, i)
+    assert ka._sade_ad("Şanlıurfa") == "sanliurfa" and ka._sade_ad("São Paulo", "-") == "sao-paulo"
+    j = json.load(open(f"{k}/paket.json", encoding="utf-8"))
+    j["kent"] = "Batman"
+    open(f"{k}/paket.json", "w", encoding="utf-8").write(json.dumps(j))
+    assert any("marka" in q for q in ka.urun_denetimi(k))
+    for yanlis in (dict(yil=1970), dict(tur="yok"), dict(palet="yok")):
+        try:
+            ka.urun_paketi(A, Y, "Test City", R, **yanlis)
+            raise AssertionError(yanlis)
+        except ValueError:
+            pass
+    # hat: uygun kent üretilir, hatalı kent ötekini durdurmaz, ikinci çalıştırma yeniden çizmez
+    eu, ep, say = ka.urun_uygun, ka.urun_paketi, []
+    def uygun(a, yer, *z):
+        if a == "bozuk":
+            raise RuntimeError("veri yok")
+        return a != "zayif", {"bina": 1}, "" if a != "zayif" else "az bina"
+    def paket(a, yer, kent, dist, tur, yil, pl, boylar, dpi, onizleme):
+        say.append(kent)
+        return ep(A, yer, kent, dist, tur, yil, pl, boylar, dpi, zorla=True, onizleme=False)
+    ck = ka._ck
+    ka.urun_uygun, ka.urun_paketi = uygun, paket
+    ka._ck = lambda a, t: ck(A, t)
+    try:
+        for _ in range(2):
+            t = ka.urun_hatti({"Bozuk": Y, "Zayif": Y, "Iyi": Y}, R, "yil", (1995,), boylar=("11x14",), dpi=150)
+            assert t["durum"].tolist() == ["hata", "elendi", "hazır"], t
+    finally:
+        ka.urun_uygun, ka.urun_paketi, ka._ck = eu, ep, ck
+    assert say == ["Iyi"] and len(pd.read_csv(f"{ka.CIKTI}/urun_katalogu.csv", encoding="utf-8-sig")) == 3
 
 
 def _veri_katmani():

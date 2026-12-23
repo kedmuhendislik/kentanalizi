@@ -141,6 +141,7 @@ ka.harita(ALAN, YER, R)
 | `hizmet_buyume(alan, yer, dist)`, `hizmet_poster` | Yeni yerler okula, sağlığa, parka eskiler kadar yakın mı? Eksik harita verisine karşı sınanır |
 | `veri_hazirla(alan, yer)`, `veri_durumu`, `resmi_deger(alan, Ss=...)` | Bütün veriyi bir kez indirir ve denetler; eksik olanı ve resmî verinin nereden alınacağını söyler |
 | `desen_poster`, `kabartma_poster(alan, "Batman, Türkiye")`, `ufuk_poster`, `odak_poster`, `iki_olcek`, `kutle(veri="donem")` | Yazısız görsel diller: desen, kabartma, dağ–kent ufku, odak ağı, iki ölçek, veriyle renklenen kütle |
+| `urun_paketi(alan, yer, kent, tur="yil", yil=1990)`, `urun_hatti(kentler)`, `urun_uygun`, `urun_denetimi` | Satışa hazır dijital baskı paketi: beş ölçü, vitrin görselleri, ilan metni; çok kentli üretim ve yayın öncesi denetim |
 | `kalite("baski")`, `analiz_paftasi`, `bellek_temizle` | Çıktı niteliği, analiz haritalarının ortak paftası, oturum belleği |
 | `vaka_verisi_yukle(alan, yer)` | Yayımlanmış sondaj ve laboratuvar verisini klasöre yazar (Batman: 8 kuyu) |
 | `taskin_poster`, `sondaj_poster`, `konum_haritasi` | Yazısız posterler: su derinliği, sondaj halkaları, posterin konumu |

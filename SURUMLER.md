@@ -1,5 +1,12 @@
 # Sürümler
 
+## 0.41.0 — ürün hattı
+- `urun_paketi`: satışa hazır dijital baskı. Beş çerçeve oranında 300 dpi JPG (her biri 20 MB altında), üç vitrin görseli, İngilizce ilan metni, düzenlenebilir PDF.
+- Yeni tasarım `tur="yil"`: seçilen yılda (1985–2015) var olan kent parlak, o yıl açılan yerler vurgulu, sonrası soluk. `tur="yas"`: büyüme dönemleri.
+- `urun_uygun`: bina haritası eksik ya da karşıtlığı zayıf kent üretilmez. `urun_denetimi`: boyut, oran, çözünürlük, atıf, ilan sınırları ve marka riski.
+- `urun_hatti`: çok kenti sırayla üretir, kaldığı yerden sürer, ortak kataloğa yazar.
+- Yalnız ticari kullanıma açık veri kullanılır (OpenStreetMap, WSF Evolution); atıf baskıda ve ilanda vardır.
+
 ## 0.40.1 — verinin kökeni
 - Durum tablosu sondaj ve laboratuvar dosyasının kimden geldiğini söyler: doldurulmamış şablon veri sayılmaz, yayımlanmış tez verisi resmî rapor sayılmaz.
 
