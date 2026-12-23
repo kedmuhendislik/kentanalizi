@@ -14,7 +14,7 @@ import geopandas as gpd
 import rasterio
 import requests
 from rasterio.transform import from_origin
-from shapely.geometry import LineString, Polygon, Point
+from shapely.geometry import LineString, Polygon, Point, box
 from shapely import affinity
 
 import kentanalizi as ka
@@ -646,6 +646,16 @@ def _arazi_sinama():
         t_, s_ = ka.taskin_sinama(A, Y, R, **ay)
         assert set(t_["duzen"]) == {"glo30", "glo30+eşik", "gedtm30", "gedtm30+eşik"} and len(t_) == 12
         assert (t_["yakalanan"] <= t_["cok_hasarli"]).all()
+        ka._stac_oku = GERCEK_OKU
+        ay["ana_kol_km2"] = 5.0
+        kg, tg = ka.taskin_guven(A, Y, R, onizleme=False, **ay)
+        assert tg.loc[tg["guven"].str.startswith("güçlü"), "alan_ha"].min() > 0
+        G, D = (ka.taskin(A, Y, R, arazi=q_, onizleme=False, **ay)[0] for q_ in ("glo30", "gedtm30"))
+        c_ = kg["500doygun"].dizi
+        assert ((c_ > 0) == ((G["500doygun"].dizi >= 0.1) | (D["500doygun"].dizi >= 0.1))).all()      # sınıflar birleşimi tam örter
+        assert ((c_ == 3) == ((G["500doygun"].tablo >= 0.1) & (D["500doygun"].tablo >= 0.1))).all()
+        assert (G["500doygun"].tablo <= G["500doygun"].dizi + 1e-6).all() and set(tg["senaryo"]) == {"500doygun", "olay_tikali"}
+        assert os.path.exists(ka._vy(A, R, "taskinguven_500doygun", "tif"))
     finally:
         ka._stac_oku, ka.GEDTM30_URL = eski, url
     # çukur: dere kotunun altındaki kapalı çukura su, eşiği aşmadan girmez
@@ -662,26 +672,47 @@ def _arazi_sinama():
 
 
 def _bina_yasi():
-    H = 60
-    yy, xx = np.mgrid[0:H, 0:H]
+    # iki 2°'lik karo yerine küçük, sınırı noktayı içeren yapay karo; ilk ad adayı yanlış karoyu verir
+    lon0, lat0 = Y[1], Y[0]
+    p_ = 0.00027
+    H = 900
+    tr_ = from_origin(lon0 - H / 2 * p_, lat0 + H / 2 * p_, p_, p_)
+    v = np.zeros((H, H), "uint16")
+    v[:, :H // 2] = 1985
+    v[:, H // 2:] = 2012
+    v[:, H // 2 + 60:H // 2 + 62] = 0                    # ince boşluk: en yakın yerleşim hücresinden dolmalı
+    from rasterio.io import MemoryFile
+    def karo(dizi, tr):
+        with MemoryFile() as m:
+            with m.open(driver="GTiff", height=dizi.shape[0], width=dizi.shape[1], count=1, dtype="uint16", crs=4326, transform=tr) as h:
+                h.write(dizi, 1)
+            return m.read()
+    dogru, yanlis = karo(v, tr_), karo(np.zeros((9, 9), "uint16"), from_origin(0, 0, p_, p_))
+    istek = []
+    class C:
+        def __init__(s, b): s.content = b
+        def raise_for_status(s):
+            if s.content is None: raise IOError("404")
+    def al(u, timeout=0, **kw):
+        istek.append(u)
+        return C([yanlis, dogru][min(len(istek) - 1, 1)])
+    H2 = 60
     mol = "ESRI:54009"
     mx, my = gpd.GeoSeries([Point(cx, cy)], crs=utm).to_crs(mol).iloc[0].coords[0]
-    tr_ = from_origin(mx - 3000, my + 3000, 100, 100)
-    yol_ = {}
-    for ad, v in (("yas", np.where(xx < 30, 2, 5).astype("uint8")), ("yukseklik", np.full((H, H), 9.0, "float32"))):
-        yol_[ad] = f"{ka.VERI}/{A}/_{ad}.tif"
-        with rasterio.open(yol_[ad], "w", driver="GTiff", height=H, width=H, count=1, dtype=v.dtype, crs=mol, transform=tr_) as h:
-            h.write(v, 1)
-    eski = ka._stac_oku, ka._ghsl_bul
-    ka._stac_oku, ka._ghsl_bul = GERCEK_OKU, lambda onek, p: yol_["yas" if "age" in onek else "yukseklik"]
+    yk = f"{ka.VERI}/{A}/_yuk.tif"
+    with rasterio.open(yk, "w", driver="GTiff", height=H2, width=H2, count=1, dtype="float32", crs=mol, transform=from_origin(mx - 3000, my + 3000, 100, 100)) as h:
+        h.write(np.full((H2, H2), 9.0, "float32"), 1)
+    eski = ka._stac_oku, ka._ghsl_bul, requests.get
+    onekler = []
+    ka._stac_oku, ka._ghsl_bul, requests.get = GERCEK_OKU, lambda onek, p: onekler.append(onek) or yk, al
     try:
         b, t = ka.bina_yasi(A, Y, R, onizleme=False)
-        assert set(b["donem"].dropna()) == {2.0, 5.0} and abs(t["bina"].iloc[1] - t["bina"].iloc[4]) < 60
-        assert "yukseklik_hatasi" in b.attrs
-        c_ = b.geometry.centroid.to_crs(mol)
-        bekle = np.where(np.floor((c_.x - (mx - 3000)) / 100) < 30, 2, 5)
-        emin = np.abs(c_.x - mx) > 80                    # hücre sınırına yakın olanlar hariç (50 m ızgara)
-        assert (b["donem"].to_numpy()[emin] == bekle[emin]).all()
+        assert istek[0].startswith(ka.WSF_URL + "/WSFevolution_v1_") and onekler == ["ghs-built-h-anbh"]
+        assert set(b["donem"].dropna()) == {1.0, 5.0} and "yukseklik_hatasi" in b.attrs
+        lo = b.geometry.centroid.to_crs(4326).x
+        emin = np.abs(lo - lon0) > 0.0007
+        assert (b["yil"].to_numpy()[emin] == np.where(lo < lon0, 1985, 2012)[emin]).all()
+        assert list(ka._donem([1985, 1986, 1990, 1991, 2000, 2001, 2010, 2011, 2015, np.nan])) == [1, 2, 2, 3, 3, 4, 4, 5, 5, 0]
         h1, o1 = ka.deprem_hasar(A, Y, R, Ss=0.868, onizleme=False)                 # yaşa bağlı
         h2, o2 = ka.deprem_hasar(A, Y, R, Ss=0.868, yas=False, onizleme=False)
         s1 = h1[h1["bina"] > 0]
@@ -692,8 +723,24 @@ def _bina_yasi():
         for p in ka.YAS_PALET:
             y_ = ka.yas_poster(A, Y, R, palet=p, onizleme=False)
             assert "binalar" in open(y_ + ".svg", encoding="utf-8").read()
+        # kent kaydıyla sınama: doğru sıra geçer, ters sıra ve yanlış alan oranı geçmez
+        w = lambda a, b_: box(cx + a, cy - 2500, cx + b_, cy + 2500)
+        km = f"{ka.VERI}/{A}/{A}_mahalle_gelisim.geojson"
+        def yaz_(sira):
+            gpd.GeoDataFrame({"mahalle": list("abcdef"), "sira": sira}, geometry=[w(-1400, -1000), w(-950, -550), w(-500, -100), w(100, 500),
+                             w(550, 950), w(1000, 1400)], crs=utm).to_crs(4326).to_file(km, driver="GeoJSON")
+        ky = {"alan_ha": {1985: 1000, 2016: 2000}, "nufus": {1985: 10000}, "mahalle": [["a"], ["d"]], "dist": R, "kaynak": "test"}
+        yaz_([0, 0, 0, 1, 1, 1])
+        ok, ts = ka.yas_sinama(A, Y, R, kayit=ky)
+        assert ok is True and len(ts) == 2
+        assert ka.yas_sinama(A, Y, R, kayit={**ky, "alan_ha": {1985: 1000, 2016: 6000}})[0] is False
+        yaz_([1, 1, 1, 0, 0, 0])
+        assert ka.yas_sinama(A, Y, R, kayit=ky)[0] is False
+        os.remove(km)
     finally:
-        ka._stac_oku, ka._ghsl_bul = eski
+        ka._stac_oku, ka._ghsl_bul, requests.get = eski
+        yv = ka._vy(A, R, "yerlesim_yili", "tif")
+        if os.path.exists(yv): os.remove(yv)
     # S3 listesi: sayfalı yanıt, küresel dosya karoya tercih edilir
     class L:
         def __init__(s, t): s.text = t

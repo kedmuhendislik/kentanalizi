@@ -1,5 +1,16 @@
 # Sürümler
 
+## 0.35.0 — taşkında güven düzeyi, tarihleme kaynağı değişti
+Batman çalıştırmasının sonucu: binasız arazi (GEDTM30) suyun yerini (çok hasarlı mahallelerde ρ 0,61 → 0,83), yüzey modeli miktarını daha iyi
+tutturdu. Çukur eşiği fark yaratmadı. Yan dereler eksik üç mahalleyi yakaladı, ama az hasarlı 7 mahallenin 5–6'sını da ıslattı.
+- `taskin_guven`: güçlü (ana dere, iki arazide de), olası (yalnız birinde), uyarı (yalnız yan dere). Uygunluk gerekçesine düzey yazılır.
+- GHS-AGE bırakıldı: binaların %73'ünü 1980 öncesi gösteriyordu, nüfus geçmişiyle bağdaşmıyor. Yerine WSF Evolution (DLR, 1985–2015, 30 m).
+  Değer yerin yerleşime dönüştüğü yıldır, binanın yapım yılı değildir.
+- `yas_sinama`: tarihlemeyi yayımlanmış kentsel alan (1985, 2016) ve mahalle kuruluş sırasıyla sınar; eşikler sonuç görülmeden kondu.
+- GHSL yükseklik verisinin yolu düzeltildi (0.34.0'da bulunamıyordu).
+- Deprem: en yüksek değerde eşit hücre çoksa sıralama yapılamayacağı yazılır.
+- WSF Evolution okuma yolu yapay dosyalarla sınandı; gerçek sunucuyla ilk sınama Colab'da yapılacak.
+
 ## 0.34.0 — binasız arazi modeli, yan dereler, bina yaşı
 - `taskin(..., arazi="gedtm30")`: binası ve ağacı ayıklanmış 30 m arazi modeli (GEDTM30). `esik_m`: su, çukura ancak yolu üzerindeki
   en yüksek kotu aşınca girer. Varsayılan değişmedi (`glo30`, eşiksiz); seçim gerçek sonuç görüldükten sonra yapılacak.

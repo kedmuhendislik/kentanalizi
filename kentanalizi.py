@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.34.0"
+SURUM = "0.35.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -2844,6 +2844,12 @@ VAKALAR = {
                         "bina": 4000, "nufus": 40000, "kaynak": "NWSA 4A (2010), İluh Deresi taşkın riski; HEC-RAS sonucu"},
         "sondaj": {"kuyu": KUYU_GULSEVER, "spt": SPT_GULSEVER, "lab": LAB_GULSEVER, "epsg": 5258, "kaynak": "Gülsever (2024) YL tezi, Dicle Üniv."},
         "mahalle_hasar": {"ad": "2006 seli, resmî hasar kaydı", "veri": HASAR_2006, "kaynak": "Gülsever (2024), Tablo 3.1"},
+        # nüfus: 1990 ve 2000 için yayınlar farklı sayı veriyor (147.347/168.779; 246.678/272.787); Tablo 1'deki sayım değerleri alındı
+        "kent_gelisim": {"dist": 7000, "alan_ha": {1985: 1033, 2016: 2763},
+                         "nufus": {1985: 110036, 1990: 147347, 2000: 246678, 2010: 325020},
+                         "mahalle": [["İluh", "Çarşı", "Kısmet", "Aydınlıkevler", "19 Mayıs", "Petrol"], ["Sağlık", "Bağlar", "Gap"],
+                                     ["Petrolkent", "Seyitler", "Güneykent"]],
+                         "kaynak": "dergipark 556266 (Landsat 1985/2016 alanları); Sunkar ve Tonbul (2010), kuruluş dönemleri"},
         "kaynaklar": ["Can (2021) ve Şekho (2023) YL tezleri — MASW Vs30",
                       "E. Alpaslan (2025) YL tezi — sıvılaşma kıyas vakası",
                       "Tutuş, Akgül ve Alpaslan (2021) — şişme",
@@ -4516,6 +4522,7 @@ def _uygunluk_ata(hx, alan, crs, durum=None):
     em, tp, dp, lpi, ya, fk, ck = (sut(c) for c in ("egim_maks", "taskin_pay", "dsi_taskin_pay", "lpi_maks", "yass_ort", "fay_km", "cokme"))
     zs, dk = sut("zemin_sinifi", None), sut("dik_pay")
     tk = sut("taskin_kaynak", "dere yükselme senaryosu")
+    tg, to_ = (sut(c) for c in ("taskin_guclu", "taskin_olasi"))
 
     def dik(i):
         if pd.isna(dk[i]):
@@ -4529,7 +4536,9 @@ def _uygunluk_ata(hx, alan, crs, durum=None):
         elif dp[i] > 0:
             b.append(("ÖA-3", "önlemli", f"hücrenin %{100 * dp[i]:.0f}'i DSİ taşkın sınırında"))
         elif tp[i] >= E["taskin_pay"]:
-            b.append(("ÖA-3", "önlemli", f"{tk[i]}: su altındaki pay %{100 * tp[i]:.0f}; UOA-3 olup olmadığı DSİ verisiyle"))
+            b.append(("ÖA-3", "önlemli", f"{tk[i]}: su altındaki pay %{100 * tp[i]:.0f}" + (
+                "" if pd.isna(tg[i]) else " (güçlü)" if tg[i] >= E["taskin_pay"] else " (olası)" if to_[i] >= E["taskin_pay"] else " (zayıf: yan dere ya da yükselme senaryosu)") +
+                "; UOA-3 olup olmadığı DSİ verisiyle"))
         if em[i] >= E["egim_aje"]:
             b.append(("AJE", "ayrıntılı etüt", f"en çok eğim {em[i]:.0f}°{dik(i)}; ÖA-2.1 / UOA-2.1 ayrımı şev analiziyle"))
         elif em[i] >= E["egim_oa"]:
@@ -4652,17 +4661,94 @@ def uygunluk_harita(hx):
     return m
 
 
-# ================================================================ BİNA YAŞI VE YÜKSEKLİĞİ (GHSL)
-# GHS-AGE R2025A: 100 m hücrede yapılı alanın yarısının tamamlandığı dönem (Uhl, Politis ve Pesaresi 2025, JRC141711).
-# GHS-BUILT-H R2023A (ANBH): 100 m hücrede ortalama net bina yüksekliği. Lisans CC BY 4.0. Hücre değeridir, tek binanın değeri değildir.
+# ================================================================ YERLEŞİM YILI VE BİNA YÜKSEKLİĞİ
+# WSF Evolution (DLR, Marconcini ve diğ. 2021): Landsat 5/7'den 1985–2015 arası yıl yıl yerleşim yayılımı, 30 m, CC BY 4.0.
+# Hücre değeri yerin yerleşime dönüştüğü yıldır; binanın yapım yılı değildir. 1985 değeri "1985 ve öncesi" demektir.
+# GHS-BUILT-H R2023A (ANBH): 100 m hücrede ortalama net bina yüksekliği, CC BY 4.0.
+# GHS-AGE R2025A 0.34.0'da denendi, Batman'da nüfus geçmişiyle bağdaşmadığı için bırakıldı (binaların %73'ünü 1980 öncesi gösteriyordu).
+WSF_URL = "https://download.geoservice.dlr.de/WSF_EVO/files"
+WSF_ATIF = "WSF Evolution © DLR (CC BY 4.0)"
 GHSL_S3 = "https://jrc-ghsl.s3.eu-central-1.amazonaws.com"
-GHSL_YAS_ZIP = ("https://jeodpp.jrc.ec.europa.eu/ftp/jrc-opendata/GHSL/GHS_AGE_GLOBE_R2025A/V1-0/"
-                "GHS_AGE_1980102020_GLOBE_R2025A_54009_100_V1_0.zip")
-GHSL_ATIF = "GHSL: GHS-AGE R2025A, GHS-BUILT-H R2023A (JRC, CC BY 4.0)"
-YAS_DONEM = {1: "1980 öncesi", 2: "1980–1990", 3: "1990–2000", 4: "2000–2010", 5: "2010–2020"}
+GHSL_ATIF = "GHSL: GHS-BUILT-H R2023A (JRC, CC BY 4.0)"
+YAS_DONEM = {1: "1985 ve öncesi", 2: "1986–1990", 3: "1991–2000", 4: "2001–2010", 5: "2011–2015"}
+YAS_SINIR = (1985, 1990, 2000, 2010, 2015)
 YAS_RENK = {1: "#5b1a18", 2: "#a63d2f", 3: "#dd8a4b", 4: "#e9cf8e", 5: "#6fa8a0"}
-YAS_NOT = ("Uydudan türetilmiş 100 m'lik baskın dönemdir; hücredeki tek tek binaların yaşı değildir. 1975'ten sonra yıkılıp yeniden "
-           "yapılanları ve 2020 sonrasını göstermez. JRC bu veri için doğruluk yüzdesi yayımlamamıştır.")
+YAS_NOT = ("Yıl, yerin uydu görüntüsünde yerleşime dönüştüğü yıldır (30 m); binanın yapım yılı değildir. Yıkılıp yeniden yapılan bina eski "
+           "yılda görünür. 1985 öncesi ayrılamaz, 2015 sonrası bu veride yoktur.")
+# Sınama ölçütleri sonuç görülmeden konmuştur (23 Aralık 2026)
+YAS_OLCUT = {"alan_orani_kat": 1.5, "sira_uyumu": 0.75}
+
+
+def _wsf_karo(lon, lat):
+    """Noktayı içeren 2° × 2° WSF Evolution karosu (yerel yol). Ad köşesi yayında yazılı olmadığı için dosyanın sınırı denetlenir."""
+    import requests, rasterio
+    kl = f"{VERI}/_wsf_evo"
+    os.makedirs(kl, exist_ok=True)
+    lo, la = 2 * math.floor(lon / 2), 2 * math.floor(lat / 2)
+    hata = None
+    for a, b in ((lo, la), (lo, la + 2), (lo + 2, la), (lo + 2, la + 2)):
+        ad = f"WSFevolution_v1_{a}_{b}"
+        yol = f"{kl}/{ad}.tif"
+        if not os.path.exists(yol):
+            try:
+                q = requests.get(f"{WSF_URL}/{ad}/{ad}.tif", timeout=180)
+                q.raise_for_status()
+                if q.content[:2] not in (b"II", b"MM"):  # bakım sayfası vb. dosya diye saklanmasın
+                    raise IOError("sunucu GeoTIFF döndürmedi")
+            except Exception as ex:
+                hata = ex
+                continue
+            with open(yol + ".tmp", "wb") as fh:
+                fh.write(q.content)
+            os.replace(yol + ".tmp", yol)
+        with rasterio.open(yol) as d:
+            if d.bounds.left <= lon <= d.bounds.right and d.bounds.bottom <= lat <= d.bounds.top:
+                return yol
+    raise RuntimeError(f"WSF Evolution karosu alınamadı ({type(hata).__name__ if hata else 'kapsayan karo yok'}).")
+
+
+def yerlesim_yili(alan, yer, dist):
+    """Yerin yerleşime dönüştüğü yıl (1985–2015), 30 m → Katman; yerleşim olmayan ya da 2015 sonrası hücre NaN."""
+    yol = _vy(alan, dist, "yerlesim_yili", "tif")
+    if os.path.exists(yol):
+        a, tr, crs, _ = _raster_oku(yol)
+        return Katman("yerlesim_yili", a, tr, crs, "yıl", WSF_ATIF)
+    tr, shape, crs, _ = _izgara(yer, dist, 30)
+    w, g_, e, k = _bbox4326(yer, dist, 1.5)              # karonun köşeleri: kare iki karoya taşabilir
+    print("İndiriliyor: yerleşim yılı (WSF Evolution, 30 m)")
+    a = np.full(shape, np.nan, "float32")
+    karo, hata = [], None
+    for x_, y_ in ((x_, y_) for x_ in (w, e) for y_ in (g_, k)):
+        try:
+            karo.append(_wsf_karo(x_, y_))
+        except RuntimeError as ex:                       # deniz karosu yayımlanmamış olabilir
+            hata = ex
+    if not karo:
+        raise hata
+    for y in dict.fromkeys(karo):
+        p = _stac_oku(y, tr, shape, crs, "nearest", kayip=0)
+        a = np.where(np.isfinite(a), a, np.where((p >= 1985) & (p <= 2015), p, np.nan))
+    if not np.isfinite(a).any():
+        raise RuntimeError("Bu alanda WSF Evolution yerleşim hücresi yok.")
+    _raster_yaz(yol, a.astype("float32"), tr, crs, kaynak=WSF_ATIF)
+    return Katman("yerlesim_yili", a.astype("float32"), tr, crs, "yıl", WSF_ATIF)
+
+
+def _yil_nokta(k, x, y, en_cok=45):
+    """Noktadaki yıl; hücre boşsa en_cok metre içindeki en yakın yerleşim hücresi (kayma payı)."""
+    from scipy.ndimage import distance_transform_edt
+    bos = ~np.isfinite(k.dizi)
+    if bos.all():
+        return np.full(len(x), np.nan)
+    d, (i, j) = distance_transform_edt(bos, sampling=abs(k.transform.a), return_indices=True)
+    dolu = np.where(d <= en_cok, k.dizi[i, j], np.nan).astype("float32")
+    return _ornekle(Katman("y", dolu, k.transform, k.crs), x, y, "nearest")
+
+
+def _donem(yil):
+    """Yıl → dönem kodu 1–5; bilinmeyen 0."""
+    yil = np.asarray(yil, float)
+    return np.where(np.isfinite(yil), np.searchsorted(YAS_SINIR, np.nan_to_num(yil, nan=1985), side="left") + 1, 0).astype(int)
 
 
 def _ghsl_bul(onek, parcalar):
@@ -4685,70 +4771,105 @@ def _ghsl_bul(onek, parcalar):
     return f"/vsicurl/{GHSL_S3}/{max(bulunan)[1]}" if bulunan else None      # en büyük dosya: küresel mozaik
 
 
-def _ghsl_yas_indir():
-    """S3 yolu bulunamazsa küresel arşivi geçici klasöre indirip açar (580 MB, oturumda bir kez)."""
-    import requests, tempfile, zipfile
-    kl = os.path.join(tempfile.gettempdir(), "ghs_age")
-    os.makedirs(kl, exist_ok=True)
-    var = [f for f in os.listdir(kl) if f.endswith(".tif")]
-    if not var:
-        print("İndiriliyor: GHS-AGE küresel arşivi (580 MB, bir kez)")
-        z_ = os.path.join(kl, "a.zip")
-        with requests.get(GHSL_YAS_ZIP, stream=True, timeout=300) as r_:
-            r_.raise_for_status()
-            with open(z_, "wb") as fh:
-                for p in r_.iter_content(1 << 20):
-                    fh.write(p)
-        with zipfile.ZipFile(z_) as a:
-            ad = next(n for n in a.namelist() if n.endswith(".tif"))
-            with a.open(ad) as src, open(os.path.join(kl, "yas.tif"), "wb") as fh:
-                import shutil as _sh
-                _sh.copyfileobj(src, fh, 1 << 22)
-        os.remove(z_)
-        var = ["yas.tif"]
-    return os.path.join(kl, var[0])
-
-
-def _ghsl(alan, yer, dist, tur):
-    """tur: 'yas' (1–5) ya da 'yukseklik' (m) → Katman, 50 m ızgara, önbellekli."""
-    yol = _vy(alan, dist, f"ghsl_{tur}", "tif")
+def _ghsl_yukseklik(alan, yer, dist):
+    """Ortalama net bina yüksekliği (m), 100 m → Katman, önbellekli."""
+    yol = _vy(alan, dist, "ghsl_yukseklik", "tif")
     if os.path.exists(yol):
         a, tr, crs, _ = _raster_oku(yol)
-        return Katman(f"ghsl_{tur}", a, tr, crs, "dönem" if tur == "yas" else "m", GHSL_ATIF)
+        return Katman("ghsl_yukseklik", a, tr, crs, "m", GHSL_ATIF)
     tr, shape, crs, _ = _izgara(yer, dist, 50)
-    if tur == "yas":
-        try:
-            href = _ghsl_bul("ghs-age/", ("GHS_AGE_1980102020", "_54009_100_"))
-        except Exception:
-            href = None
-        href = href or _ghsl_yas_indir()
-    else:
-        href = _ghsl_bul("ghs-built-h/", ("ANBH", "_54009_100_"))
-        if href is None:
-            raise RuntimeError("GHS-BUILT-H dosyası listede bulunamadı.")
-    print(f"İndiriliyor: GHSL {'bina yaşı' if tur == 'yas' else 'bina yüksekliği'} (100 m)")
+    href = _ghsl_bul("ghs-built-h-anbh", ("ANBH", "54009_100_"))
+    if href is None:
+        raise RuntimeError("GHS-BUILT-H dosyası listede bulunamadı")
+    print("İndiriliyor: GHSL bina yüksekliği (100 m)")
     a = _stac_oku(href, tr, shape, crs, "nearest")
-    a = np.where(np.isfinite(a) & (a > 0) & (a < (6 if tur == "yas" else 300)), a, np.nan).astype("float32")
+    a = np.where(np.isfinite(a) & (a > 0) & (a < 300), a, np.nan).astype("float32")
     _raster_yaz(yol, a, tr, crs, kaynak=GHSL_ATIF)
-    return Katman(f"ghsl_{tur}", a, tr, crs, "dönem" if tur == "yas" else "m", GHSL_ATIF)
+    return Katman("ghsl_yukseklik", a, tr, crs, "m", GHSL_ATIF)
+
+
+def yas_sinama(alan, yer, dist=None, kayit=None):
+    """Yerleşim yılını bağımsız kent kaydıyla sınar → (geçti mi, ölçüt tablosu).
+
+    kayit (yoksa vaka paketinden): {"alan_ha": {yıl: ha}, "nufus": {yıl: kişi}, "mahalle": [[en eski …], […], [en yeni …]], "dist", "kaynak"}
+    Ölçütler: ilk ve son yıl alan oranı yayının YAS_OLCUT katı içinde mi; mahallelerin kuruluş sırası tutuyor mu?
+    """
+    ky = kayit or (vaka(yer) or {}).get("kent_gelisim")
+    if not ky:
+        print("Bu konum için kent gelişim kaydı yok; yerleşim yılı sınanmadı.")
+        return None, None
+    dist = dist or ky["dist"]
+    k = yerlesim_yili(alan, yer, dist)
+    ha = lambda y: float((k.dizi <= y).sum()) * k.transform.a ** 2 / 1e4
+    sat, gecti = [], []
+    y0, y1 = min(ky["alan_ha"]), max(ky["alan_ha"])
+    o_v, o_y = ha(max(y0, 1985)) / max(ha(min(y1, 2015)), 1e-9), ky["alan_ha"][y0] / ky["alan_ha"][y1]
+    kat_ = max(o_v / o_y, o_y / max(o_v, 1e-9))
+    gecti.append(kat_ <= YAS_OLCUT["alan_orani_kat"])
+    sat.append({"olcut": f"{y0} alanının {y1} alanına oranı", "veri": round(o_v, 2), "kayit": round(o_y, 2), "esik": f"≤ {YAS_OLCUT['alan_orani_kat']:g} kat", "gecti": gecti[-1]})
+    if ky.get("mahalle"):
+        yol = f"{VERI}/{alan}/{alan}_mahalle_gelisim.geojson"
+        if os.path.exists(yol):
+            g = gpd.read_file(yol)
+        else:
+            q = []
+            for i, gr in enumerate(ky["mahalle"]):
+                for ad in gr:
+                    geo, tur = _mahalle_alani(ad, vaka(yer)["sehir"])
+                    if tur == "sınır":
+                        q.append({"mahalle": ad, "sira": i, "geometry": geo})
+            g = gpd.GeoDataFrame(q, crs=4326) if q else gpd.GeoDataFrame({"mahalle": [], "sira": []}, geometry=[], crs=4326)
+            if len(g):
+                os.makedirs(os.path.dirname(yol), exist_ok=True)
+                g.to_file(yol, driver="GeoJSON")
+        if len(g):
+            from rasterio.features import geometry_mask
+            gm = g.to_crs(k.crs)
+            ort = []
+            for x in gm.geometry:
+                d = k.dizi[geometry_mask([x], k.dizi.shape, k.transform, invert=True)]
+                d = d[np.isfinite(d)]
+                ort.append(float(d.mean()) if len(d) >= 20 else np.nan)
+            g["ort_yil"] = ort
+            g = g[g["ort_yil"].notna()]
+            cift = [1.0 if a_ < b_ - 0.5 else 0.0 if a_ > b_ + 0.5 else 0.5
+                    for s1, a_ in zip(g["sira"], g["ort_yil"]) for s2, b_ in zip(g["sira"], g["ort_yil"]) if s1 < s2]
+            if len(cift) >= 6:
+                u = float(np.mean(cift))
+                gecti.append(u >= YAS_OLCUT["sira_uyumu"])
+                sat.append({"olcut": f"mahalle kuruluş sırası ({len(g)} mahalle, {len(cift)} çift)", "veri": round(u, 2), "kayit": 1.0,
+                            "esik": f"≥ {YAS_OLCUT['sira_uyumu']:g}", "gecti": gecti[-1]})
+            print("Mahallelerin ortalama yerleşim yılı (grup: yayındaki kuruluş sırası, 0 en eski):")
+            print(g[["mahalle", "sira", "ort_yil"]].sort_values(["sira", "ort_yil"]).round(1).to_string(index=False))
+    if len(gecti) < 2:
+        print("⚠ Mahalle ölçütü hesaplanamadı; sınama eksik.")
+    t = pd.DataFrame(sat)
+    if ky.get("nufus"):
+        print("Nüfus ve yerleşim alanı: " + ", ".join(f"{y}: {n / max(ha(y), 1e-9):.0f} kişi/ha" for y, n in ky["nufus"].items() if 1985 <= y <= 2015))
+    print(f"Alan (ha): {y0} veri {ha(max(y0, 1985)):.0f} / yayın {ky['alan_ha'][y0]}; {y1} veri {ha(min(y1, 2015)):.0f} (2015) / yayın {ky['alan_ha'][y1]}")
+    print(t.to_string(index=False))
+    ok = len(gecti) == 2 and all(gecti)
+    print(f"SONUÇ: {'geçti' if ok else 'GEÇMEDİ' if not all(gecti) else 'eksik'} · kaynak: {ky['kaynak']}")
+    print("  Yayının sınır çizgisi verilmediği için alan kıyası, merkezli eşit büyüklükte karede yapılır (kabul); bu yüzden mutlak alan değil oran ölçüttür.")
+    return ok, t
 
 
 def bina_yasi(alan, yer, dist, onizleme=True):
-    """Bina yaşı ve yüksekliği (GHSL) → (binalar GeoDataFrame, dönem tablosu).
+    """Binanın bulunduğu yerin yerleşim yılı (WSF Evolution) ve GHSL yüksekliği → (binalar GeoDataFrame, dönem tablosu).
 
-    Sütunlar: donem (1–5), donem_ad, ghs_yukseklik. OSM'de katı yazılı binalarda iki yükseklik kaynağının hatası kıyaslanır.
+    Sütunlar: yil, donem (1–5), donem_ad, ghs_yukseklik. OSM'de katı yazılı binalarda iki yükseklik kaynağının hatası kıyaslanır.
     """
     b, _, crs = _binalar_m(alan, yer, dist)
     if not len(b):
         raise RuntimeError("Bina verisi yok.")
     p = b.geometry.centroid
-    ys = _ghsl(alan, yer, dist, "yas")
-    b["donem"] = _ornekle(ys, p.x, p.y, "nearest")
+    b["yil"] = _yil_nokta(yerlesim_yili(alan, yer, dist), p.x, p.y)
+    b["donem"] = pd.Series(_donem(b["yil"]), index=b.index).replace(0, np.nan)
     b["donem_ad"] = b["donem"].map(YAS_DONEM)
     try:
-        b["ghs_yukseklik"] = _ornekle(_ghsl(alan, yer, dist, "yukseklik"), p.x, p.y, "nearest")
+        b["ghs_yukseklik"] = _ornekle(_ghsl_yukseklik(alan, yer, dist), p.x, p.y, "nearest")
     except Exception as ex:
-        print(f"⚠ GHSL yükseklik alınamadı ({type(ex).__name__}).")
+        print(f"⚠ GHSL yükseklik alınamadı ({type(ex).__name__}: {str(ex)[:100]}).")
         b["ghs_yukseklik"] = np.nan
     alan_ = b.area
     t = pd.DataFrame({"donem": list(YAS_DONEM.values()), "bina": [int((b["donem"] == k).sum()) for k in YAS_DONEM],
@@ -4756,7 +4877,7 @@ def bina_yasi(alan, yer, dist, onizleme=True):
     t["bina_%"] = (100 * t["bina"] / max(t["bina"].sum(), 1)).round(1)
     bilinen = b["yukseklik_kaynak"].isin(["osm_kat", "osm_yukseklik"]) & b["ghs_yukseklik"].notna()
     print(t.to_string(index=False))
-    print(f"Dönemi bilinmeyen: {int(b['donem'].isna().sum())} bina (hücrede yapılaşma görülmemiş)")
+    print(f"Dönemi bilinmeyen: {int(b['donem'].isna().sum())} bina (2015 sonrası ya da uyduda ayırt edilememiş)")
     if bilinen.sum() >= 30:                              # hangi yükseklik kaynağı daha iyi? katı yazılı binalarda sınanır
         gercek = b.loc[bilinen, "yukseklik_m"]
         a_ = alan_[bilinen]
@@ -4767,7 +4888,7 @@ def bina_yasi(alan, yer, dist, onizleme=True):
     print("⚠", YAS_NOT)
     kok = f"{alan}_{dist}_bina_yasi"
     t.to_csv(f"{_ck(alan, 'tablo')}/{kok}.csv", index=False, encoding="utf-8-sig")
-    b[["donem", "donem_ad", "ghs_yukseklik", "yukseklik_m", "geometry"]].to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{kok}.geojson", driver="GeoJSON")
+    b[["yil", "donem", "donem_ad", "ghs_yukseklik", "yukseklik_m", "geometry"]].to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{kok}.geojson", driver="GeoJSON")
     fig = Figure(figsize=(6.4, 5.4), facecolor="white")
     ax = fig.add_axes([0.01, 0.02, 0.8, 0.96])
     b.plot(ax=ax, color=b["donem"].map(YAS_RENK).fillna("#d5d5d5"), linewidth=0)
@@ -4790,9 +4911,9 @@ def bina_yasi(alan, yer, dist, onizleme=True):
 HASAR_V = {"deprem tasarımsız": (0.30, 1.02), "orta düzey": (0.14, 0.86), "yüksek düzey": (-0.02, 0.70)}    # betonarme çerçeve
 # Dönemden ortalama hasar görebilirlik (KABUL): 2000 öncesi deprem tasarımsız betonarme çerçeve (0,66), 2010 sonrası orta düzey (0,50),
 # arası ikisinin ortası. 1998 ve 2007 yönetmelikleri ile yapı denetiminin (2001 sonrası) uygulamaya geçişini kabaca yansıtır.
-HASAR_V_DONEM = {1: 0.66, 2: 0.66, 3: 0.66, 4: 0.58, 5: 0.50}
+HASAR_V_DONEM = {1: 0.66, 2: 0.66, 3: 0.66, 4: 0.58, 5: 0.50}      # YAS_DONEM kodları; bilinmeyen 0,58
 HASAR_NOT = ("Stok düzeyinde ön tahmindir; tek bina için hüküm vermez ve riskli yapı tespitinin yerine geçmez. Taşıyıcı sistem "
-             "verisi yoktur: bütün binalar betonarme çerçeve sayılır; bina yaşı varsa 100 m'lik baskın dönemden gelir. Kat sayısının "
+             "verisi yoktur: bütün binalar betonarme çerçeve sayılır; bina yaşı varsa yerin yerleşime dönüştüğü yıldan gelir, yenilenen binaları eski sayar. Kat sayısının "
              "etkisi hesaba girmez. Düşük şiddette (V–VII) ağır hasarı az gösterdiği iki gözlemle bilinir (Bolu 1999, Batman 2023). DD-2, 475 yıllık yer hareketinin her yerde aynı anda olduğunu varsayar; tek bir deprem senaryosu değildir.")
 
 
@@ -4822,7 +4943,7 @@ def deprem_hasar(alan, yer, dist, Ss=None, stok=None, pga_g=None, boyut=250, yas
 
     Ss    : AFAD Deprem Tehlike Haritası'ndan DD-2 kısa periyot katsayısı (tdth.afad.gov.tr). Verilmezse vaka paketindeki kestirim.
     pga_g : Ss yerine tek yer ivmesi (g), ör. senaryo ya da kayıt; zemin büyütmesi içerdiği kabul edilir.
-    yas   : True ise bina dönemi (GHSL) hasar görebilirliği belirler; veri alınamazsa bütün stok için tek aralık kullanılır
+    yas   : True ise yerleşim yılı (WSF Evolution) hasar görebilirliği belirler; veri alınamazsa bütün stok için tek aralık kullanılır
     stok  : ortalama hasar görebilirlik aralığını elle verir (yaşı devre dışı bırakır); 0,50 orta düzey tasarım, 0,66 deprem tasarımsız betonarme çerçeve.
     """
     kestirim = False
@@ -4842,7 +4963,7 @@ def deprem_hasar(alan, yer, dist, Ss=None, stok=None, pga_g=None, boyut=250, yas
     yas_var = False
     if yas and stok is None:
         try:
-            b["dn"] = np.nan_to_num(_ornekle(_ghsl(alan, yer, dist, "yas"), p.x, p.y, "nearest")).astype(int)
+            b["dn"] = _donem(_yil_nokta(yerlesim_yili(alan, yer, dist), p.x, p.y))
             yas_var = bool((b["dn"] > 0).any())
         except Exception as ex:
             print(f"⚠ Bina yaşı alınamadı ({type(ex).__name__}); bütün stok için tek aralık kullanıldı.")
@@ -4921,6 +5042,9 @@ def deprem_hasar(alan, yer, dist, Ss=None, stok=None, pga_g=None, boyut=250, yas
         en, ek = dolu["agir_payi"].max(), max(dolu["agir_payi"].min(), 1e-9)
         print(f"\nHücreler arasında ağır hasar payı en çok {en / ek:.1f} kat değişiyor" +
               (": sıralama yeni bilgi taşımıyor, yalnız bina sayısını izliyor." if en / ek < 1.3 else "."))
+        esit = int((dolu["agir_payi"] >= en * 0.99).sum())
+        if esit > 0.2 * len(dolu):
+            print(f"⚠ En yüksek değerde {esit}/{len(dolu)} hücre eşit: bunlar arasında sıralama yapılamaz (aynı zemin sınıfı, aynı dönem).")
         il = dolu.sort_values(["agir_payi", "bina"], ascending=False).head(8)
         print("Ağır hasar payı en yüksek hücreler (en az 20 bina):")
         print(il.assign(pay_binde=1000 * il["agir_payi"])[["hex_no", "bina", "pay_binde", "agir_yikik", "agir_dusuk", "agir_yuksek"]].round(1).to_string(index=False))
@@ -5285,6 +5409,7 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
                 q_ = _tepe_debi(A_, L_, S_, _cn3(cnt[o] / af[o]), lambda T_, s_: olay_kat * yg["P"](500, s_), 500)[0]
                 lo, hi = (olay_kat, hi) if q_ < hedef_q else (lo, olay_kat)
     derin = {q: np.zeros(z.size) for q in adlar}
+    ana_derin = {q: np.zeros(z.size) for q in adlar}     # yalnız ana derelerin suyu (yan dere uyarısını ayırmak için)
     from shapely.geometry import LineString
     seviye = ([ana_kol_km2] if (A_km2[ic.reshape(z.shape)] >= ana_kol_km2).any() and ana_kol_km2 > drenaj_km2 else []) + [drenaj_km2]
     for esik in seviye:
@@ -5366,6 +5491,8 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
             su_ = su_h[q][ait]
             girer = su_ > 0 if er is None else (su_ > 0) & (su_ > np.nan_to_num(er, nan=1e9))
             derin[q] = np.maximum(derin[q], np.nan_to_num(np.clip(su_ - hr, 0, None)) * girer)
+        if yalniz_ana:
+            ana_derin = {q: v_.copy() for q, v_ in derin.items()}
     kt = gpd.GeoDataFrame(satir, geometry=geo, crs=crs)
     if len(kt):
         kt = kt[kt.intersects(kare)].sort_values("havza_km2", ascending=False).reset_index(drop=True)
@@ -5385,6 +5512,7 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
         ad = q if isinstance(q, str) else f"{q[0]}{q[1]}"
         kat[ad] = Katman(f"taskin_{ad}", d, ktr, crs, "m su derinliği", f"{DEM_ATIF}; {yg['kaynak']}")
         _raster_yaz(_vy(alan, dist, f"taskin{ad}", "tif"), d, ktr, crs)
+        kat[ad].tablo = ana_derin[q].reshape(z.shape)[pr[0]:pr[-1] + 1, pc[0]:pc[-1] + 1].astype("float32")
     # maruziyet
     b, _, _ = _binalar_m(alan, yer, dist)
     try:
@@ -5434,6 +5562,8 @@ def taskin(alan, yer, dist, T=(100, 500), zemin_grubu="C", manning=0.06, manning
         for ad, c in (("alan (ha)", "alan_ha"), ("bina", "bina"), ("nüfus", "nufus")):
             if olay.get(c) and c in o_:
                 print(f"  {ad}: kanal tam açık {o_[c]:.0f}, kanal tıkalı {o2[c]:.0f} | yayın {olay[c]} | oran {o_[c] / olay[c]:.2f}–{o2[c] / olay[c]:.2f}")
+    print("  100/500 yıllık senaryolar ve olay_yan, yan dereleri de içerir. Yan derelerin payı Batman 2006 sınamasında az hasarlı mahallelerin "
+          "çoğunu da ıslattı; ana dereden ayırmak için taskin_guven kullanın.")
     print("⚠", TASKIN_NOT)
     if onizleme:
         try:
@@ -5543,6 +5673,87 @@ def taskin_sinama(alan, yer, dist, **ayar):
     return t, sonuc
 
 
+GUVEN_AD = {3: "güçlü (ana dere, iki arazi modelinde de)", 2: "olası (ana dere, yalnız birinde)", 1: "uyarı (yalnız yan dere)"}
+GUVEN_RENK = {3: "#12275a", 2: "#4f93c4", 1: "#d9b36c"}
+
+
+def taskin_guven(alan, yer, dist, senaryo=None, onizleme=True, **ayar):
+    """Taşkını iki arazi modeliyle hesaplayıp her hücreye güven düzeyi verir → (sınıf Katman'ları, tablo).
+
+    3 güçlü : ana derenin suyu iki modelde de var · 2 olası : yalnız birinde · 1 uyarı : su yalnız yan dereden geliyor
+    Sınıflar olasılık değildir. senaryo verilmezse 500doygun ve varsa olay_tikali.
+    """
+    cift = {}
+    for ar in ("gedtm30", "glo30"):                      # glo30 sonda: raster dosyaları varsayılan düzende kalır
+        with _ctx.redirect_stdout(_io.StringIO()):
+            cift[ar] = taskin(alan, yer, dist, arazi=ar, onizleme=False, **ayar)[0]
+    G, D = cift["glo30"], cift["gedtm30"]
+    # olay_yan uyarı katmanını, olay_tikali ana dereyi taşır; olayda ikisi birleştirilir
+    senaryo = senaryo or [s_ for s_ in ("500doygun", "olay_tikali") if s_ in G]
+    b, _, crs = _binalar_m(alan, yer, dist)
+    p = b.geometry.centroid
+    try:
+        import rasterio
+        na, ntr, _ = nufus(alan, yer, dist)
+        with rasterio.open(_vy(alan, dist, "nufus", "tif")) as d_:
+            ncrs = d_.crs
+        np_ = _raster_noktalar(np.where(na > 0, na, np.nan), ntr, ncrs, "kisi").to_crs(crs)
+    except Exception:
+        np_ = None
+    kat, sat = {}, []
+    for s_ in senaryo:
+        if G[s_].dizi.shape != D[s_].dizi.shape:
+            raise RuntimeError("İki arazi modelinin ızgarası uyuşmuyor.")
+        y_ = "olay_yan" if s_.startswith("olay") else s_
+        say = (G[s_].tablo >= 0.1).astype(int) + (D[s_].tablo >= 0.1)
+        yan = (G[y_].dizi >= 0.1) | (D[y_].dizi >= 0.1)
+        c = np.where(say == 2, 3, np.where(say == 1, 2, np.where(yan, 1, 0))).astype("float32")
+        kat[s_] = Katman(f"taskin_guven_{s_}", c, G[s_].transform, G[s_].crs, "güven sınıfı", f"{DEM_ATIF}; {GEDTM30_ATIF}")
+        _raster_yaz(_vy(alan, dist, f"taskinguven_{s_}", "tif"), c, G[s_].transform, G[s_].crs)
+        bs = _ornekle(kat[s_], p.x, p.y, "nearest") if len(b) else np.array([])
+        ns = _ornekle(kat[s_], np_.geometry.x, np_.geometry.y, "nearest") if np_ is not None else None
+        for q in (3, 2, 1):
+            u = {"senaryo": s_, "guven": GUVEN_AD[q], "alan_ha": round(float((c == q).sum()) * G[s_].transform.a ** 2 / 1e4, 1), "bina": int((bs == q).sum())}
+            if ns is not None:
+                u["nufus"] = int(round(np_["kisi"].to_numpy()[ns == q].sum()))
+            sat.append(u)
+    t = pd.DataFrame(sat)
+    print(t.to_string(index=False))
+    if not any((G[s_].tablo >= 0.1).any() or (D[s_].tablo >= 0.1).any() for s_ in senaryo):
+        print(f"⚠ Bu karede havzası {ayar.get('ana_kol_km2', 50):g} km²'yi aşan, su taşıran ana dere yok; bütün su yan derelerden geliyor. ana_kol_km2 küçültülebilir.")
+    if "olay_tikali" in kat and (vaka(yer) or {}).get("mahalle_hasar"):
+        o_ = kat["olay_tikali"]
+        dz = {"guclu": o_.dizi >= 3, "guclu_olasi": o_.dizi >= 2, "hepsi": o_.dizi >= 1}
+        print("\nResmî hasar kaydıyla kıyas (güven düzeyine göre, birikimli):")
+        k = taskin_kiyas(alan, yer, dist, {a: Katman(a, v_.astype("float32"), o_.transform, o_.crs) for a, v_ in dz.items()},
+                         senaryo=tuple(dz), sessiz=True)
+        if k is not None:
+            print(k.drop(columns="alan_ici").to_string(index=False))
+            print(k.attrs["olcut"].to_string(index=False))
+    print("⚠ Güven sınıfı olasılık değildir; iki modelin uyuşup uyuşmadığını gösterir. 'Uyarı' alanı tehlikesiz demek değildir: yan dereler "
+          "2006'da eksik kalan mahalleleri yakalar ama az hasarlıları da ıslatır.")
+    t.to_csv(f"{_ck(alan, 'tablo')}/{alan}_{dist}_taskin_guven.csv", index=False, encoding="utf-8-sig")
+    from matplotlib.colors import ListedColormap
+    from matplotlib.patches import Patch
+    for s_, k_ in kat.items():
+        fig = Figure(figsize=(6.4, 5.4), facecolor="white")
+        ax = fig.add_axes([0.01, 0.02, 0.98, 0.9])
+        H, W = k_.dizi.shape
+        uz = (k_.transform.c, k_.transform.c + W * k_.transform.a, k_.transform.f + H * k_.transform.e, k_.transform.f)
+        ax.imshow(np.ma.masked_equal(k_.dizi, 0), extent=uz, cmap=ListedColormap([GUVEN_RENK[q] for q in (1, 2, 3)]), vmin=0.5, vmax=3.5,
+                  interpolation="nearest", zorder=1)
+        if len(b):
+            b.plot(ax=ax, color="#30343a", linewidth=0, alpha=0.45, zorder=2)
+        ax.set_xlim(uz[0], uz[1]), ax.set_ylim(uz[2], uz[3])
+        ax.set_axis_off()
+        fig.legend(handles=[Patch(color=GUVEN_RENK[q], label=GUVEN_AD[q]) for q in (3, 2, 1)], loc="upper center", ncol=3, fontsize=6.6, frameon=False)
+        hedef = f"{_ck(alan, 'raster')}/{alan}_{dist}_taskin_guven_{s_}.png"
+        fig.savefig(hedef, dpi=170)
+        if onizleme:
+            _onizle(hedef)
+    return kat, t
+
+
 SU_RAMPA = ["#bfe3ea", "#6db7cf", "#2f7fb0", "#1d4f8c", "#12275a"]
 
 
@@ -5568,7 +5779,7 @@ def taskin_harita(kat, kollar=None):
                                  show=al == "Açık gri").add_to(m)
         rgba = cm(np.clip(a / 3.0, 0, 1))
         rgba[..., 3] = np.where(a >= 0.1, 0.8, 0)
-        baslik = {"olay": "gözlenmiş taşkın debisi", "olay_tikali": "gözlenmiş debi, kanal tıkalı", "olay_yan": "gözlenmiş olay, yan derelerle"}.get(ad) or _re.sub(r"(\d+)(\w+)", r"\1 yıllık, \2 zemin", ad)
+        baslik = {"olay": "gözlenmiş taşkın debisi", "olay_tikali": "gözlenmiş debi, kanal tıkalı", "olay_yan": "uyarı katmanı: olay, yan derelerle (sınamada fazla ıslatıyor)"}.get(ad) or _re.sub(r"(\d+)(\w+)", r"\1 yıllık, \2 zemin", ad)
         folium.raster_layers.ImageOverlay(rgba, bounds=[[y0, x0], [y1, x1]], name=baslik, mercator_project=True,
                                           show=ad == list(kat)[min(3, len(kat) - 1)]).add_to(m)
     if kollar is not None and len(kollar):
@@ -5870,6 +6081,11 @@ def sentez(alan, yer, dist, boyut=250, senaryo_m=2.0, uydu=True, erisim_ekle=Tru
             hx["taskin_pay_debi"] = hx["taskin_pay"]
             hx["taskin_pay"] = hx[["taskin_pay_debi", "taskin_pay_hand"]].max(axis=1)
         hx = _zonal(hx, Katman("d", a, tr, c), "taskin_derinlik", "maks")
+        gy_ = _vy(alan, dist, "taskinguven_500doygun", "tif")
+        if os.path.exists(gy_):                          # ka.taskin_guven çalıştıysa: güven düzeyi gerekçeye yazılır
+            ga, gt, gc, _ = _raster_oku(gy_)
+            hx = _zonal(hx, Katman("g", (ga >= 3).astype("float32"), gt, gc), "taskin_guclu", "ort")
+            hx = _zonal(hx, Katman("g", (ga >= 2).astype("float32"), gt, gc), "taskin_olasi", "ort")
         hx["taskin_kaynak"] = "debi hesabı (Q500, doygun) ile dere yükselme senaryosunun elverişsizi"
         durum["taşkın hesabı"] = "var"
     elif hk is not None:
@@ -7718,9 +7934,9 @@ def yas_poster(alan, yer, dist, palet="tortu", format="ig", onizleme=True):
     p = YAS_PALET[palet]
     fig, ax, _p, crs, olcek = _tuval(yer, dist, format, p["zemin"])
     b, yol, _su = _gorsel_katmanlar(alan, yer, dist, crs)
-    dn = np.nan_to_num(_ornekle(_ghsl(alan, yer, dist, "yas"), b.geometry.centroid.x, b.geometry.centroid.y, "nearest"))
+    dn = _donem(_yil_nokta(yerlesim_yili(alan, yer, dist), b.geometry.centroid.x, b.geometry.centroid.y))
     _kent_ciz(ax, b, yol, p, olcek, [p["donem"].get(int(k), p["bina"]) for k in dn])
-    _atif_yaz(fig, ATIF + " · GHSL (JRC)", p["atif"], olcek)
+    _atif_yaz(fig, ATIF + " · " + WSF_ATIF, p["atif"], olcek)
     ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_yas_{palet}_{format}"
     _kaydet(fig, ad, p["zemin"], onizleme)
     print(f"Bina yaşı posteri: {ad}.svg | .pdf | .png")

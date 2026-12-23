@@ -145,8 +145,12 @@ Yenişehir, Bayındır, Çalıtepe) ölçüm ZC iken tahminin ZD kalması.
 | Gülsever (2024) YL tezi, Dicle Üniv. — İluh Deresi | tez, belediye etüdü | **kabul (çekinceli)** | 10 kuyu, 15 SPT, 28 numune; SPT ≤ 6,5 m. Tablo 3.9'da N60 16,5 "ZC" yazılmış (doğrusu ZD); 20 m'lik kuyudan üst 30 m sınıfı çıkmaz; yeraltı suyu için iki çelişen ifade |
 | Aynı tez, Tablo 3.1 — 2006 seli resmî hasar | resmî kayıt | **ana kıyas** | 1.075 ağır + 164 orta hasarlı yapı, 22 mahalle; HEC-RAS'ın 4.000 bina sonucundan daha güçlü ölçüt |
 | Demirel, Demirhan ve Erçetin (2026) OKÜ FBE Derg. 9(2):696–724 | hakemli makale | **kıyas** | 6 Şubat 2023: şiddet ~V, 3.521 bina incelendi, 164 ağır + 5 yıkık; inceleme başvuruya bağlı, örneklem değil |
-| GEDTM30 v1.2 — Ho ve diğ. (2025), OpenGeoHub | açık veri (CC BY 4.0) | **sınamada** | `arazi="gedtm30"`; dosyanın birimi iki kaynakta farklı yazıyor (m / dm), araç GLO-30 ile kıyaslayıp karar verir |
-| GHS-AGE R2025A, GHS-BUILT-H R2023A — JRC | açık veri (CC BY 4.0) | **kabul (çekinceli)** | yaş 100 m'lik baskın dönemdir; yayımlanmış doğruluk oranı yok |
+| GEDTM30 v1.2 — Ho ve diğ. (2025), OpenGeoHub | açık veri (CC BY 4.0) | **kabul (GLO-30 ile birlikte)** | `arazi="gedtm30"`; dosyanın birimi iki kaynakta farklı yazıyor (m / dm), araç GLO-30 ile kıyaslayıp karar verir |
+| GHS-AGE R2025A — JRC | açık veri (CC BY 4.0) | **ret (Batman)** | binaların %73'ü 1980 öncesi çıktı; kent nüfusu 1980'de 86.172, 2010'da 325.020 |
+| GHS-BUILT-H R2023A — JRC | açık veri (CC BY 4.0) | **kabul (çekinceli)** | 100 m hücre ortalaması |
+| WSF Evolution — DLR | açık veri (CC BY 4.0) | **sınamada** | `yas_sinama` geçmeden kent büyümesi yorumunda kullanılmaz |
+| dergipark 556266 — Batman kentsel alanı 1985: 1.033 ha, 2016: 2.763 ha | hakemli makale (Landsat) | **kıyas** | doğruluk oranı yayımlanmamış; çalışma sınırı koordinatsız, oran kullanılır |
+| Sunkar ve Tonbul (2010) — Batman'ın kuruluşu ve gelişmesi | hakemli makale | **kıyas** | mahallelerin kuruluş dönemleri; 1990 ve 2000 nüfusu diğer makaleden farklı |
 | Dönem → hasar görebilirlik (0,66 / 0,58 / 0,50) | kabul | **varsayım** | sınıf değerleri Lagomarsino–Giovinazzi betonarme aralığından; döneme atama aracın kabulü |
 | NOAA-OWP inundation-mapping | açık kod (Apache-2.0) | **fikir** | kol ağzındaki yapay göllenme sorunu; kod alınmadı, çukur eşiği ayrıca yazıldı |
 | GEM küresel maruziyet ve kırılganlık modeli | CC BY-NC-SA | **kullanılmadı** | ticari kullanıma kapalı |
