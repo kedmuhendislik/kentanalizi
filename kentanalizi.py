@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.37.0"
+SURUM = "0.38.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -1582,8 +1582,12 @@ def _bina_yukseklik(g, kat_m=3.0):
     return y.clip(lower=2.5), kaynak
 
 
+KUTLE_DONEM = {1: "#7a2e24", 2: "#c25a35", 3: "#e2a35c", 4: "#8fb0a2", 5: "#3f7f8c"}
+KUTLE_TASKIN = {3: "#1b3f8b", 2: "#6fa3d8", 1: "#e3b566"}
+
+
 def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3.0,
-          vurgu=None, vurgu_renk="#1f5f8b", zemin="#e9e8e4", gunes=None, utc_fark=3, onizleme=True):
+          vurgu=None, vurgu_renk="#1f5f8b", zemin="#e9e8e4", gunes=None, veri=None, utc_fark=3, onizleme=True):
     """3D bina kütlesi posteri (Paris/Soho tarzı beyaz kütleler).
 
     aci   : görüş açısı (derece, kuzeye göre döndürme)
@@ -1592,6 +1596,7 @@ def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3
     vurgu : renkle öne çıkarılacak bina adları listesi (OSM 'name' içinde arama)
     gunes : ('YYYY-AA-GG', 'SS:DD') yerel saat ya da True (21 Aralık 10:00) → zemine düşen gölgeler ve güneşe
             göre aydınlatılmış cepheler
+    veri  : "donem" (yerleşim yılı) | "taskin" (taskin_guven sınıfı) → kütleler veriye göre renklenir, verisizler beyaz kalır
     Not: Batman'da OSM'de kat bilgisi çoğu binada yoktur; yükseklikler taban alanından tahmin edilir.
     """
     w, h, birim = FORMATLAR[format]
@@ -1632,11 +1637,24 @@ def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3
 
     # sıralama: uzaktan yakına (yr büyükten küçüğe)
     b["derinlik"] = [ekran(*g.centroid.coords[0])[2] for g in b.geometry]
+    b["veri_renk"] = None
+    if veri == "donem":
+        kod = _donem(_yil_nokta(yerlesim_yili(alan, yer, dist), b.geometry.centroid.x, b.geometry.centroid.y))
+        b["veri_renk"] = [KUTLE_DONEM.get(int(q)) for q in kod]
+    elif veri == "taskin":
+        gy_ = _vy(alan, dist, "taskinguven_500doygun", "tif")
+        if not os.path.exists(gy_):
+            raise FileNotFoundError("Önce ka.taskin_guven(alan, yer, dist) çalıştırın.")
+        a_, t_, c_, _ = _raster_oku(gy_)
+        kod = np.nan_to_num(_ornekle(Katman("g", a_, t_, c_), b.geometry.centroid.x, b.geometry.centroid.y, "nearest"))
+        b["veri_renk"] = [KUTLE_TASKIN.get(int(q)) for q in kod]
+    elif veri:
+        raise ValueError("veri: 'donem' ya da 'taskin'")
     b = b.sort_values("derinlik", ascending=False)
 
     ad_vurgu = [v.lower() for v in (vurgu or [])]
     yuzler, renkler = [], []
-    for g, hh, ad in zip(b.geometry, b["yuk"], b.get("name", pd.Series([None] * len(b), index=b.index))):
+    for g, hh, ad, vr in zip(b.geometry, b["yuk"], b.get("name", pd.Series([None] * len(b), index=b.index)), b["veri_renk"]):
         dis = list(g.exterior.coords)
         if g.exterior.is_ccw is False:
             dis = dis[::-1]
@@ -1657,9 +1675,10 @@ def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3
             duvarlar.append(([p1[:2], p2[:2], q2[:2], q1[:2]], isik))
         for poly, isik in duvarlar:
             yuzler.append(poly)
-            renkler.append(_karis(vurgu_renk if vur else "#bdbcb7", "#ffffff" if not vur else "#9cc3dc", 0.15 + 0.55 * isik))
+            renkler.append(_karis(vurgu_renk if vur else "#bdbcb7", "#ffffff" if not vur else "#9cc3dc", 0.15 + 0.55 * isik)
+                           if pd.isna(vr) or vur else _karis("#1c1a18", vr, 0.55 + 0.45 * isik))
         yuzler.append([ekran(x, y, hh)[:2] for x, y in dis])
-        renkler.append(_karis(vurgu_renk, "#ffffff", 0.35) if vur else "#fbfbfa")
+        renkler.append(_karis(vurgu_renk, "#ffffff", 0.35) if vur else "#fbfbfa" if pd.isna(vr) else _karis(vr, "#ffffff", 0.22))
 
     fig = Figure(figsize=(win, hin), facecolor=zemin)
     ax = fig.add_axes([0, 0, 1, 1])
@@ -1707,7 +1726,7 @@ def kutle(alan, yer, dist, format="dikey", aci=30, egim=0.55, abart=1.6, kat_m=3
                   fontsize=3.0 * olcek, color="#77746d")
     tt.set_gid("atif")
 
-    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_kutle_{format}" + ("_gunes" if g_yk is not None else "")
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_kutle_{format}" + (f"_{veri}" if veri else "") + ("_gunes" if g_yk is not None else "")
     for uz in ("svg", "pdf"):
         fig.savefig(f"{ad}.{uz}", facecolor=zemin)
     fig.savefig(f"{ad}.png", dpi=300, facecolor=zemin)
@@ -8362,6 +8381,464 @@ def hizmet_poster(alan, yer, dist, palet="gece", format="ig", onizleme=True):
     ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_hizmet_{palet}_{format}"
     _kaydet(fig, ad, p["zemin"], onizleme)
     print(f"Hizmet posteri: {ad}.svg | .pdf | .png")
+    return ad
+
+
+# ================================================================ GÖRSEL DİLLER: desen, kabartma, ufuk, odak ağı, iki ölçek
+DESEN_PALET = {
+    "murekkep": {"zemin": "#d3d0c8", "ana": "#17171a", "vurgu": "#d92b1c", "su": "#c3d3d8", "atif": "#5f5c55"},
+    "gece": {"zemin": "#15202b", "ana": "#e8dfcc", "vurgu": "#f0b429", "su": "#24506b", "atif": "#8796a3"},
+    "kiremit": {"zemin": "#c4532f", "ana": "#fbeeda", "vurgu": "#1d2a35", "su": "#a8431f", "atif": "#f3d7c0"}}
+
+
+def desen_poster(alan, yer, dist, palet="murekkep", format="ig", sik=92, onizleme=True):
+    """Desenle kodlanmış kent (yazısız): her büyüme dönemi ayrı bir işaretle dokunur, ana yollar boşluk olarak açılır.
+
+    1985 ve öncesi: sık yatay çizgi · 1986–1990: iri nokta · 1991–2000: küçük nokta · 2001 sonrası: vurgu renginde artı ·
+    sanayi: eğik tarama · yeşil: üçgen · ana dere taşkını (taskin_guven varsa): dolu vurgu
+    """
+    from matplotlib.collections import LineCollection as _LC, PolyCollection
+    p = DESEN_PALET[palet]
+    fig, ax, (x0, x1, y0, y1), crs, olcek = _tuval(yer, dist, format, p["zemin"])
+    k = yerlesim_yili(alan, yer, dist)
+    a = (x1 - x0) / sik                                  # doku aralığı (m)
+    X, Y = np.meshgrid(np.arange(x0 + a / 2, x1, a), np.arange(y0 + a / 2, y1, a))
+    X = X + (np.arange(X.shape[0])[:, None] % 2) * a / 2          # şaşırtmalı dizi
+    x, y = X.ravel(), Y.ravel()
+    d = _donem(_yil_nokta(k, x, y, en_cok=a / 2))
+
+    def alan_ici(katman, sutun=None, deger=None):
+        g = getir(alan, yer, dist, katman)
+        if not len(g):
+            return np.zeros(len(x), bool), g
+        g = g[g.geom_type.isin(["Polygon", "MultiPolygon"])].to_crs(crs)
+        g["geometry"] = g.geometry.make_valid()
+        ic = np.zeros(len(x), bool)
+        if len(g):
+            q = gpd.sjoin(gpd.GeoDataFrame(geometry=gpd.points_from_xy(x, y), crs=crs), g[["geometry"]], predicate="within")
+            ic[np.unique(q.index)] = True
+        return ic, g
+    su_ic, su_g = alan_ici("su")
+    san, _ = alan_ici("sanayi")
+    yes, _ = alan_ici("yesil")
+    gy_ = _vy(alan, dist, "taskinguven_500doygun", "tif")
+    tas = np.zeros(len(x), bool)
+    if os.path.exists(gy_):
+        a_, t_, c_, _ = _raster_oku(gy_)
+        tas = np.nan_to_num(_ornekle(Katman("g", a_, t_, c_), x, y, "nearest")) >= 2
+    if len(su_g):
+        pc = PolyCollection([np.asarray(q.exterior.coords) for g in su_g.geometry for q in getattr(g, "geoms", [g]) if q.geom_type == "Polygon"],
+                            facecolors=p["su"], edgecolors="none", zorder=1)
+        pc.set_gid("su")
+        ax.add_collection(pc)
+    yaz_ = d > 0
+    pt = 72 * fig.get_size_inches()[0] / (x1 - x0)       # metre → punto
+    dolu = yaz_ & tas & ~su_ic
+    kare = PolyCollection([np.array([[u - a / 2, v - a / 2], [u + a / 2, v - a / 2], [u + a / 2, v + a / 2], [u - a / 2, v + a / 2]]) for u, v in zip(x[dolu], y[dolu])],
+                          facecolors=p["vurgu"], edgecolors=p["vurgu"], linewidths=0.1, zorder=3)
+    kare.set_gid("taskin")
+    ax.add_collection(kare)
+    kalan = ~dolu & ~su_ic
+    m = kalan & san
+    lc = _LC([[(u - a * .5, v - a * .5), (u + a * .5, v + a * .5)] for u, v in zip(x[m], y[m])], colors=p["ana"], linewidths=0.16 * a * pt, zorder=3)
+    lc.set_gid("sanayi")
+    ax.add_collection(lc)
+    kalan &= ~san
+    m = kalan & yes
+    ax.scatter(x[m], y[m], s=(0.62 * a * pt) ** 2, marker="^", c=p["ana"], linewidths=0, zorder=3).set_gid("yesil")
+    kalan &= ~yes
+    m = kalan & (d == 1)
+    lc = _LC([[(u - a * .5, v + o * a), (u + a * .5, v + o * a)] for o in (-0.25, 0.25) for u, v in zip(x[m], y[m])], colors=p["ana"],
+             linewidths=0.27 * a * pt, capstyle="butt", zorder=3)
+    lc.set_gid("donem_1")
+    ax.add_collection(lc)
+    for kod, cap in ((2, 0.72), (3, 0.42)):
+        m = kalan & (d == kod)
+        ax.scatter(x[m], y[m], s=(cap * a * pt) ** 2, c=p["ana"], linewidths=0, zorder=3).set_gid(f"donem_{kod}")
+    m = kalan & (d >= 4)
+    b_ = 0.32 * a
+    lc = _LC([s_ for u, v in zip(x[m], y[m]) for s_ in ([(u - b_, v), (u + b_, v)], [(u, v - b_), (u, v + b_)])], colors=p["vurgu"],
+             linewidths=0.17 * a * pt, zorder=3)
+    lc.set_gid("donem_4_5")
+    ax.add_collection(lc)
+    yol = getir(alan, yer, dist, "yol")
+    if len(yol):
+        yol = yol[yol.geom_type.isin(["LineString", "MultiLineString"])].to_crs(crs)
+        yol = yol[yol["sinif"].isin(["arter", "cadde"])] if "sinif" in yol else yol
+        seg, gen = [], []
+        for g, sn in zip(yol.geometry, yol["sinif"] if "sinif" in yol else ["cadde"] * len(yol)):
+            for q in getattr(g, "geoms", [g]):
+                seg.append(np.asarray(q.coords)), gen.append((0.62 if sn == "arter" else 0.34) * a * pt)
+        lc = _LC(seg, colors=p["zemin"], linewidths=gen, capstyle="round", zorder=4)
+        lc.set_gid("yollar")
+        ax.add_collection(lc)
+    _atif_yaz(fig, ATIF + " · " + WSF_ATIF, p["atif"], olcek)
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_desen_{palet}_{format}"
+    _kaydet(fig, ad, p["zemin"], onizleme)
+    print(f"Desen posteri: {ad}.svg | .pdf | .png")
+    return ad
+
+
+KABARTMA_PALET = {
+    "toprak": {"kagit": "#dcdad5", "skala": ["#8d8a55", "#a89a5b", "#b98a4d", "#a3623a", "#7d3f2b", "#e9ddca"], "atif": "#77736b"},
+    "bakir": {"kagit": "#1b1a1d", "skala": ["#3b2430", "#6d2f33", "#a94a35", "#d98149", "#f1c27a", "#fff1d2"], "atif": "#86817c"},
+    "yosun": {"kagit": "#eceae1", "skala": ["#23443c", "#3e6a52", "#7c9a6a", "#bcbf8f", "#dccfa6", "#f7f1e0"], "atif": "#7b7a70"}}
+
+
+def _golge_yuru(h, yon_x, yon_y, tan_, adim_en_cok):
+    """Yükseklik alanında ışına karşı yürüyerek düşen gölge payı (0–1); h ve adım aynı birimde (piksel)."""
+    g = np.zeros(h.shape, "float32")
+    H, W = h.shape
+    for i in range(1, adim_en_cok + 1):
+        dx, dy = int(round(yon_x * i)), int(round(yon_y * i))
+        kay = np.full(h.shape, -1e9, "float32")
+        r0, r1, c0, c1 = max(0, -dy), min(H, H - dy), max(0, -dx), min(W, W - dx)
+        if r0 >= r1 or c0 >= c1:
+            break
+        kay[r0:r1, c0:c1] = h[r0 + dy:r1 + dy, c0 + dx:c1 + dx]
+        g = np.maximum(g, np.clip((kay - h - i * tan_) / 2.0, 0, 1))
+    return g
+
+
+def kabartma_poster(alan, sinir, palet="toprak", format="ig", abart=None, piksel=1500, onizleme=True):
+    """Kesilip kâğıda konmuş kabartma: idari sınırın içi gerçek yükseklikle kabarır, gölgesi kâğıda düşer (yazısız).
+
+    sinir: il ya da ilçe adı ("Batman, Türkiye") ya da 4326 Polygon/GeoDataFrame
+    """
+    from scipy.ndimage import gaussian_filter
+    from rasterio.features import geometry_mask
+    from rasterio.transform import from_origin
+    p = KABARTMA_PALET[palet]
+    g = ox.geocode_to_gdf(sinir) if isinstance(sinir, str) else sinir if hasattr(sinir, "geometry") else gpd.GeoDataFrame(geometry=[sinir], crs=4326)
+    g = g[g.geom_type.isin(["Polygon", "MultiPolygon"])]
+    if not len(g):
+        raise ValueError("Sınır alan olarak bulunamadı; il ya da ilçe adını tam yazın.")
+    orta = g.to_crs(_crs_g(g)).union_all().centroid
+    lon, lat = gpd.GeoSeries([orta], crs=_crs_g(g)).to_crs(4326).iloc[0].coords[0]
+    crs = _metrik_crs(lat, lon)
+    gm = g.to_crs(crs).union_all()
+    bx = gm.bounds
+    cx, cy = (bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2
+    merkez = gpd.GeoSeries(gpd.points_from_xy([cx], [cy]), crs=crs).to_crs(4326).iloc[0]
+    yari = int(math.ceil(max(bx[2] - bx[0], bx[3] - bx[1]) / 2 / 1000) * 1000)
+    if yari > 160000:
+        raise ValueError("Alan 320 km'den geniş; daha küçük bir sınır verin.")
+    z, x0, y0, res = _dem_kare(alan, (merkez.y, merkez.x), yari)
+    adim = max(int(round(max(z.shape) / piksel)), 1)     # blok ortalaması
+    H, W = (n // adim * adim for n in z.shape)
+    z = np.nanmean(np.nan_to_num(z[:H, :W], nan=float(np.nanmean(z))).reshape(H // adim, adim, W // adim, adim), axis=(1, 3)).astype("float32")
+    r_ = res * adim
+    kenar = int(0.16 * max(z.shape))
+    z = np.pad(z, kenar, mode="edge")
+    tr = from_origin(x0 - kenar * r_, y0 + kenar * r_, r_, r_)
+    ic = geometry_mask([gm], z.shape, tr, invert=True)
+    alt, ust = np.percentile(z[ic], [0.5, 99.7])
+    rol = max(ust - alt, 1.0)
+    ab = abart or 0.045 * max(z.shape) * r_ / rol        # rölyef, görüntü eninin ~%4,5'i kadar kabarsın
+    hp = np.where(ic, (np.clip(z, alt - 50, None) - alt) * ab / r_ + 0.018 * max(z.shape), 0).astype("float32")      # piksel cinsinden, kaidesiyle
+    ls = LightSource(315, 42)
+    isik = 0.62 * ls.hillshade(z, vert_exag=ab, dx=r_, dy=r_) + 0.38 * LightSource(270, 60).hillshade(z, vert_exag=ab * 0.7, dx=r_, dy=r_)
+    gol = _golge_yuru(hp, -0.7071, -0.7071, 0.42, int(0.22 * max(z.shape)))
+    gol = np.where(ic, gaussian_filter(gol, 0.8), gaussian_filter(gol, 0.0045 * max(z.shape)))
+    cm = LinearSegmentedColormap.from_list("k", p["skala"])
+    rgb = cm(np.clip((z - alt) / rol, 0, 1) ** 0.85)[..., :3] * (0.42 + 0.78 * isik[..., None]) * (1 - 0.55 * gol[..., None])
+    kg = np.array(to_rgb(p["kagit"]))
+    koyu = kg * (0.25 if kg.mean() > 0.4 else 0.15)
+    kagit = kg * (1 - 0.62 * gol[..., None]) + koyu * 0.62 * gol[..., None]
+    m = gaussian_filter(ic.astype("float32"), 0.6)[..., None]
+    im = np.clip(rgb * m + kagit * (1 - m), 0, 1)
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+    fig = Figure(figsize=(win, hin), facecolor=p["kagit"])
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_axis_off()
+    ax.imshow(im, extent=(0, z.shape[1], 0, z.shape[0]), interpolation="lanczos").set_gid("kabartma")
+    rr, cc = np.nonzero(ic)
+    gx, gy = np.ptp(cc) * 1.24, np.ptp(rr) * 1.24
+    ox_, oy_ = (cc.min() + cc.max()) / 2 + 0.03 * gx, z.shape[0] - (rr.min() + rr.max()) / 2 - 0.03 * gy
+    gx, gy = max(gx, gy * win / hin), max(gy, gx * hin / win)
+    ax.set_xlim(ox_ - gx / 2, ox_ + gx / 2), ax.set_ylim(oy_ - gy / 2, oy_ + gy / 2)
+    ax.set_facecolor(p["kagit"])
+    _atif_yaz(fig, "Sınır © OpenStreetMap katkıcıları (ODbL) · " + DEM_ATIF, p["atif"], olcek)
+    ad = f"{_ck(alan, 'poster')}/{alan}_kabartma_{palet}_{format}"
+    _kaydet(fig, ad, p["kagit"], onizleme)
+    print(f"Kabartma posteri: {ad}.svg | .pdf | .png · yükseklik {alt:.0f}–{ust:.0f} m, abartma ×{ab:.1f}")
+    return ad
+
+
+UFUK_PALET = {
+    "cini": {"gok": "#f6e8d2", "dag": "#21409a", "dag_cizgi": "#8fa6df", "uzak": "#e8d8bd", "uzak_cizgi": "#b9a988", "kent": "#f8efdd",
+             "kent_cizgi": "#2b4aa0", "yan": "#d9cfbf", "atif": "#8b7f69"},
+    "safak": {"gok": "#f3c9a5", "dag": "#5a2a3c", "dag_cizgi": "#c27b72", "uzak": "#e7ab89", "uzak_cizgi": "#c98668", "kent": "#fbe6cd",
+              "kent_cizgi": "#5a2a3c", "yan": "#e3b796", "atif": "#7d5147"},
+    "gece": {"gok": "#0f1526", "dag": "#1d3b4a", "dag_cizgi": "#5d8c96", "uzak": "#18263a", "uzak_cizgi": "#41566f", "kent": "#22283a",
+             "kent_cizgi": "#f0c987", "yan": "#161b2a", "atif": "#7d8699"}}
+
+
+def ufuk_poster(alan, yer, dist, yon=None, palet="cini", format="dikey", abart=None, goz_m=190, gorus=40, kat_m=3.0, onizleme=True):
+    """Dağın önünde kent: kentin üstünden bakış; önde gerçek binalar, arkada gerçek yükseklik profilleri (yazısız).
+
+    yon    : bakış yönü, derece (0 kuzey, 90 doğu); verilmezse en yüksek ufkun yönü
+    abart  : arazi yükselti abartması; verilmezse dağ kadrajı doldursun diye 2–6 arasında seçilir ve yazılır · goz_m: göz yüksekliği (m, kent zemininden) · gorus: yatay görüş açısı (°)
+    """
+    from matplotlib.collections import PolyCollection
+    from scipy.ndimage import map_coordinates, gaussian_filter
+    p = UFUK_PALET[palet]
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+    uzak_m = 28000
+    z, x0, y0, res = _dem_kare(alan, yer, 30000)
+    z = gaussian_filter(np.nan_to_num(z, nan=float(np.nanmean(z))), 1.0)
+    kare, crs = _kare_m(yer, dist)
+    cx, cy = kare.centroid.x, kare.centroid.y
+    kot = lambda X, Y: map_coordinates(z, [(y0 - np.asarray(Y)) / res - 0.5, (np.asarray(X) - x0) / res - 0.5], order=1, mode="nearest")
+    z0 = float(np.median(kot(*np.meshgrid(np.linspace(cx - dist / 2, cx + dist / 2, 20), np.linspace(cy - dist / 2, cy + dist / 2, 20)))))
+    if yon is None:                                      # görüş açısı kadar genişlikte ortalama ufuk açısı en yüksek yön
+        aci = np.radians(np.arange(0, 360, 3))
+        D = np.arange(4000, uzak_m, 300)
+        A_, D_ = np.meshgrid(aci, D)
+        uf = ((kot(cx + np.sin(A_) * D_, cy + np.cos(A_) * D_) - z0) / D_).max(axis=0)
+        n = max(int(gorus / 3), 1)
+        yon = float(np.degrees(aci[np.argmax(np.convolve(np.r_[uf, uf[:n]], np.ones(n) / n, "same")[:len(aci)])]))
+    t = math.radians(yon)
+    ux, uy, sx, sy = math.sin(t), math.cos(t), math.cos(t), -math.sin(t)
+    ex, ey = cx - ux * dist * 0.62, cy - uy * dist * 0.62                                 # göz: kentin içinde, dağın karşı yanında
+    ez = goz_m
+    yf = 0.5 / math.tan(math.radians(gorus / 2))
+
+    def ekran(ileri, yanal, yuk):                        # perspektif: ekran eni 1
+        return 0.5 + yf * yanal / ileri, yf * (yuk - ez) / ileri
+    fig = Figure(figsize=(win, hin), facecolor=p["gok"])
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_facecolor(p["gok"])
+    ax.set_axis_off()
+    kent_son = 1.6 * dist                               # kent kuşağının gözden uzaklığı
+    if abart is None:
+        yk_ = np.linspace(-0.5, 0.5, 61)
+        en_ = max(float(((kot(ex + ux * m + sx * yk_ * m / yf, ey + uy * m + sy * yk_ * m / yf) - z0) / m).max()) for m in np.arange(kent_son * 1.1, uzak_m, 400))
+        abart = float(np.clip(0.34 / max(yf * en_, 1e-3), 2, 6))
+    mes = np.concatenate([np.geomspace(60, kent_son, 30), np.geomspace(kent_son * 1.05, uzak_m, 95)])
+    s_ = np.linspace(-0.75, 0.75, 620)
+    profil = []
+    for m in mes:
+        yan = s_ * m / yf
+        dz = (kot(ex + ux * m + sx * yan, ey + uy * m + sy * yan) - z0) * (abart if m > kent_son else 1 + (abart - 1) * (m / kent_son) ** 2)
+        profil.append(ekran(m, yan, dz - m * m / (2 * 6.371e6 * 1.16)))                  # yer eğriliği ve kırılma
+    tepe = max(q[1][(q[0] >= 0) & (q[0] <= 1)].max() for q in profil)
+    zirve = np.array([q[1][(q[0] >= 0) & (q[0] <= 1)].max() for q in profil])
+    # en uzak sırt silik; aradakiler dağ rengi: görünen en yüksek %18'in arkası uzak sayılır
+    cizilen = np.maximum.accumulate(zirve)
+    uzak_esik = mes[np.argmax(cizilen >= tepe * 0.999)] if tepe > 0 else uzak_m
+    taban = -6.0
+    for i in range(len(mes) - 1, -1, -1):
+        m, (X, Y) = mes[i], profil[i]
+        kentte = m <= kent_son
+        uz = m > uzak_esik * 1.02
+        t_ = np.clip((m - kent_son) / max(uzak_esik - kent_son, 1), 0, 1)
+        dolgu = p["kent"] if kentte else p["uzak"] if uz else _karis(p["dag"], p["gok"], 0.10 * t_)
+        ax.fill_between(X, Y, taban, color=dolgu, lw=0, zorder=10000 - m / 10).set_gid(f"arazi_{int(m)}")
+        if not kentte:
+            ax.plot(X, Y, color=p["uzak_cizgi"] if uz else p["dag_cizgi"], lw=(0.28 if uz else 0.34) * olcek, zorder=10000.5 - m / 10)
+    b, _, _ = _binalar_m(alan, yer, dist, kat_m)
+    b = b.explode(index_parts=False)
+    b = b[b.geom_type == "Polygon"]
+    c = b.geometry.centroid
+    il = (c.x - ex) * ux + (c.y - ey) * uy
+    yn = (c.x - ex) * sx + (c.y - ey) * sy
+    gor = (il > 110) & (il < kent_son) & (np.abs(yf * yn / il) < 0.56)
+    b, il = b[gor.to_numpy()], il[gor]
+    sira = np.argsort(-il.to_numpy())
+    yuz, ren, ck = [], [], []
+    nk = kot(b.geometry.centroid.x, b.geometry.centroid.y) - z0
+    for j in sira:
+        g, hh, m, k0 = b.geometry.iloc[j], b["yukseklik_m"].iloc[j], il.iloc[j], nk[j] * (1 + (abart - 1) * (il.iloc[j] / kent_son) ** 2)
+        q = np.asarray(g.exterior.simplify(0.8).coords)
+        f = (q[:, 0] - ex) * ux + (q[:, 1] - ey) * uy
+        l_ = (q[:, 0] - ex) * sx + (q[:, 1] - ey) * sy
+        if f.min() <= 30:
+            continue
+        xa, ya = ekran(f, l_, k0)
+        xu, yu = ekran(f, l_, k0 + hh)
+        dv = []
+        for i in range(len(q) - 1):                      # göze dönük duvar: ekranda soldan sağa giden kenar
+            on = (xa[i + 1] - xa[i]) * (1 if g.exterior.is_ccw else -1) > 0
+            if on:
+                egik = abs(f[i + 1] - f[i]) / max(math.hypot(f[i + 1] - f[i], l_[i + 1] - l_[i]), 1e-6)
+                dv.append((np.array([[xa[i], ya[i]], [xa[i + 1], ya[i + 1]], [xu[i + 1], yu[i + 1]], [xu[i], yu[i]]]), egik))
+        for d_, egik in dv:
+            yuz.append(d_), ren.append(_karis(p["kent"], p["yan"], float(egik))), ck.append(np.clip(0.34 * (dist * 0.5 / m) ** 0.45, 0.10, 0.42) * olcek)
+        yuz.append(np.c_[xu, yu]), ren.append(p["kent"]), ck.append(ck[-1] if ck else 0.2)
+    if yuz:
+        pc = PolyCollection(yuz, facecolors=ren, edgecolors=p["kent_cizgi"], linewidths=ck, joinstyle="round", zorder=20000)
+        pc.set_gid("binalar")
+        ax.add_collection(pc)
+    oran = hin / win
+    ust = tepe + 0.24 * oran                             # gökyüzü payı
+    ax.set_xlim(0, 1), ax.set_ylim(ust - oran, ust)
+    _atif_yaz(fig, ATIF + " · " + DEM_ATIF, p["atif"], olcek)
+    fig.texts[-1].set_zorder(1e6)
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_ufuk_{int(round(yon))}_{palet}_{format}"
+    _kaydet(fig, ad, p["gok"], onizleme)
+    print(f"Ufuk posteri: {ad}.svg | .pdf | .png · bakış yönü {yon:.0f}°, {int(gor.sum())} bina, arazi abartması ×{abart:.1f}")
+    return ad
+
+
+ODAK_PALET = {
+    "limon": {"zemin": "#ffffff", "blok": "#c9c9c7", "yeni": "#e6e6e3", "yol": "#ffffff", "su": "#0b0b0b", "vurgu": "#c8e600", "atif": "#8a8a86"},
+    "fusya": {"zemin": "#f1f1ef", "blok": "#cfcfcc", "yeni": "#dfdfdb", "yol": "#f1f1ef", "su": "#3c3c3c", "vurgu": "#c4007a", "atif": "#8a8a86"},
+    "mercan": {"zemin": "#101418", "blok": "#39424c", "yeni": "#262d35", "yol": "#101418", "su": "#e8e4da", "vurgu": "#ff6b4a", "atif": "#77808a"}}
+
+
+def odak_poster(alan, yer, dist, tur="park", palet="limon", format="ig", en_cok=36, onizleme=True):
+    """Odak ağı: kentin parkları (ya da okulları, sağlık yerleri) düğüm; komşu düğümler kesikli çizgiyle bağlanır, dere kalın siyah (yazısız).
+
+    Bağ kuralı Gabriel komşuluğudur: iki düğümü çap kabul eden dairede başka düğüm yoksa bağlanırlar. Uzun bağ, arada boşluk demektir.
+    Daire büyüklüğü, en yakın odağı orası olan nüfusun kareköküyle orantılıdır.
+    """
+    from scipy.spatial import Delaunay, cKDTree
+    from matplotlib.collections import LineCollection as _LC, PolyCollection
+    p = ODAK_PALET[palet]
+    fig, ax, (x0, x1, y0, y1), crs, olcek = _tuval(yer, dist, format, p["zemin"])
+    b, yol, su = _gorsel_katmanlar(alan, yer, dist, crs)
+    k = yerlesim_yili(alan, yer, dist)
+    H, W = k.dizi.shape
+    from scipy.ndimage import gaussian_filter
+    X, Y = k.transform.c + (np.arange(W) + 0.5) * k.transform.a, k.transform.f + (np.arange(H) + 0.5) * k.transform.e
+    for m_, renk, gid in ((np.isfinite(k.dizi), p["yeni"], "yerlesim_yeni"), (k.dizi <= 1990, p["blok"], "yerlesim_eski")):
+        d_ = gaussian_filter(m_.astype("float32"), 0.9)
+        if d_.max() > 0.5:
+            ax.contourf(X, Y, d_, levels=[0.45, 2], colors=[renk], zorder=1).set_gid(gid)
+    if len(yol):
+        seg, gen = [], []
+        for g, w_ in zip(yol.geometry, np.broadcast_to(_yol_genislik(yol, olcek), len(yol))):
+            for q in getattr(g, "geoms", [g]):
+                seg.append(np.asarray(q.coords)), gen.append(0.5 * w_)
+        lc = _LC(seg, colors=p["yol"], linewidths=gen, zorder=2)
+        lc.set_gid("yollar")
+        ax.add_collection(lc)
+    ak = getir(alan, yer, dist, "akarsu")
+    if len(ak):
+        ak = ak[ak.geom_type.isin(["LineString", "MultiLineString"])].to_crs(crs)
+        nehir = ak["waterway"].astype(str) == "river" if "waterway" in ak else pd.Series(False, index=ak.index)
+        lc = _LC([np.asarray(q.coords) for g in ak.geometry for q in getattr(g, "geoms", [g])], colors=p["su"], capstyle="round",
+                 linewidths=[(2.6 if n_ else 0.7) * olcek for g, n_ in zip(ak.geometry, nehir) for _ in getattr(g, "geoms", [g])], zorder=3)
+        lc.set_gid("dere")
+        ax.add_collection(lc)
+    if len(su):
+        pc = PolyCollection([np.asarray(q.exterior.coords) for g in su.geometry for q in getattr(g, "geoms", [g])], facecolors=p["su"], edgecolors="none", zorder=3)
+        pc.set_gid("su")
+        ax.add_collection(pc)
+    P, _ = _hizmet_yerleri(alan, yer, dist, crs)
+    pol = None
+    if tur == "park":
+        g = getir(alan, yer, dist, "yesil")
+        g = g[g["leisure"].astype(str) == "park"].to_crs(crs) if len(g) and "leisure" in g else g.iloc[:0]
+        g = g[g.geom_type.isin(["Polygon", "MultiPolygon"])]
+        g = g.assign(a=g.area).sort_values("a", ascending=False)
+        pol, N = g, np.c_[g.representative_point().x, g.representative_point().y] if len(g) else np.empty((0, 2))
+    else:
+        N = P[tur]
+    N = N[(N[:, 0] > x0) & (N[:, 0] < x1) & (N[:, 1] > y0) & (N[:, 1] < y1)] if len(N) else N
+    sec = []                                             # büyükten küçüğe, birbirine 350 m'den yakın olanlar tek odak
+    for q in N:
+        if all(np.hypot(*(q - o)) > max(350, dist / 18) for o in sec):
+            sec.append(q)
+        if len(sec) >= en_cok:
+            break
+    N = np.array(sec) if sec else np.empty((0, 2))
+    if len(N) < 4:
+        raise RuntimeError(f"Haritada yeterli '{tur}' yok ({len(N)}); en az 4 gerekir. tur: park | okul | saglik")
+    kn = set()
+    for s_ in Delaunay(N).simplices:
+        for i, j in ((0, 1), (1, 2), (0, 2)):
+            kn.add(tuple(sorted((int(s_[i]), int(s_[j])))))
+    agac = cKDTree(N)
+    bag = [(i, j) for i, j in sorted(kn) if len(agac.query_ball_point((N[i] + N[j]) / 2, np.hypot(*(N[i] - N[j])) / 2 * (1 - 1e-9))) == 0]
+    try:
+        q = _nufus_nokta(alan, yer, dist, crs)
+        yakin = agac.query(np.c_[q.geometry.x, q.geometry.y])[1]
+        yuk = np.bincount(yakin, weights=q["kisi"].to_numpy(), minlength=len(N))
+    except Exception:
+        yuk = np.ones(len(N))
+    if pol is not None and len(pol):
+        pc = PolyCollection([np.asarray(q.exterior.coords) for g in pol.geometry for q in getattr(g, "geoms", [g])], facecolors=p["vurgu"], edgecolors="none", zorder=5)
+        pc.set_gid("odak_alan")
+        ax.add_collection(pc)
+    lc = _LC([[N[i], N[j]] for i, j in bag], colors=_karis(p["vurgu"], "#000000", 0.25) if palet == "limon" else p["vurgu"], linewidths=0.55 * olcek,
+             linestyles=[(0, (3.2, 2.2))], zorder=6)
+    lc.set_gid("odak_ag")
+    ax.add_collection(lc)
+    cap = 3.2 + 11 * np.sqrt(yuk / max(yuk.max(), 1e-9))
+    ax.scatter(N[:, 0], N[:, 1], s=(cap * olcek) ** 2, facecolors="none", edgecolors=p["vurgu"], linewidths=0.8 * olcek, zorder=7).set_gid("odak_halka")
+    ax.scatter(N[:, 0], N[:, 1], s=(2.6 * olcek) ** 2, c=p["vurgu"], edgecolors=p["su"], linewidths=0.35 * olcek, zorder=8).set_gid("odak")
+    _atif_yaz(fig, ATIF + " · " + WSF_ATIF, p["atif"], olcek)
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_odak_{tur}_{palet}_{format}"
+    _kaydet(fig, ad, p["zemin"], onizleme)
+    uz = np.array([np.hypot(*(N[i] - N[j])) for i, j in bag])
+    print(f"Odak posteri: {ad}.svg | .pdf | .png · {len(N)} odak, {len(bag)} bağ, ortanca bağ {np.median(uz):.0f} m, en uzun {uz.max():.0f} m")
+    return ad
+
+
+IKI_OLCEK_PALET = {"cimen": ("#f7f8f3", "#2f9a52", "#0f3d22"), "lacivert": ("#f4f3ee", "#3c6fb6", "#122347"), "kiremit": ("#f8f3ea", "#d9683c", "#4a1c10")}
+
+
+def iki_olcek(alan, yer, dist, yakin=None, palet="cimen", format="ig", bolme=0.40, onizleme=True):
+    """Aynı yer iki ölçekte: üstte geniş çevre, altta yakın plan; tek mürekkebin tonlarıyla topoğrafya, yol ve bina (yazısız).
+
+    Arazinin yüksek yarısı düz tonla boyanır (üst %35), dik yerler koyulaşır; binalar en koyu. yakin: alt parçanın yarıçapı (varsayılan dist/4).
+    """
+    from matplotlib.collections import LineCollection as _LC, PolyCollection
+    from scipy.ndimage import gaussian_filter
+    zem, ton, koyu = IKI_OLCEK_PALET[palet]
+    yakin = yakin or max(int(dist / 4), 600)
+    w, h, birim = FORMATLAR[format]
+    win, hin = (w / 300, h / 300) if birim == "px" else (w / 25.4, h / 25.4)
+    olcek = min(win, hin) / 3.6
+    fig = Figure(figsize=(win, hin), facecolor=zem)
+    crs = _kare_m(yer, dist)[1]
+    cx, cy = _kare_m(yer, dist)[0].centroid.coords[0]
+    b, yol, su = _gorsel_katmanlar(alan, yer, dist, crs)
+    ak = getir(alan, yer, dist, "akarsu")
+    ak = ak[ak.geom_type.isin(["LineString", "MultiLineString"])].to_crs(crs) if len(ak) else ak
+    z, x0, y0, res = _dem_kare(alan, yer, dist)
+    z = np.nan_to_num(z, nan=float(np.nanmean(z)))
+    for (alt, boy, yari, kal) in ((1 - bolme, bolme, dist, 1.0), (0, 1 - bolme - 0.006, yakin, 2.6)):
+        ax = fig.add_axes([0, alt, 1, boy])
+        ax.set_axis_off(), ax.set_facecolor(zem)
+        en, yk = win, hin * boy
+        gx, gy = (yari, yari * yk / en) if en >= yk else (yari * en / yk, yari)
+        ax.set_xlim(cx - gx, cx + gx), ax.set_ylim(cy - gy, cy + gy)
+        zs = gaussian_filter(z, 2.2 if kal == 1 else 1.4)
+        X, Y = x0 + (np.arange(z.shape[1]) + 0.5) * res, y0 - (np.arange(z.shape[0]) + 0.5) * res
+        g_ = (np.abs(X - cx) <= gx * 1.05), (np.abs(Y - cy) <= gy * 1.05)
+        par = zs[np.ix_(g_[1], g_[0])]
+        X, Y = X[g_[0]], Y[g_[1]]
+        e65, e88 = np.percentile(par, [65, 88])
+        ax.contourf(X, Y, par, levels=[e65, e88, par.max() + 1], colors=[_karis(ton, zem, 0.62), _karis(ton, zem, 0.40)], zorder=0).set_gid("yuksek")
+        ar = _egri_araligi(np.ptp(par), 20)
+        ax.contour(X, Y, par, levels=np.arange(math.floor(par.min() / ar) * ar, par.max(), ar), colors=[_karis(ton, zem, 0.15)], linewidths=0.18 * olcek * kal ** 0.4,
+                   zorder=1).set_gid("egri")
+        if len(ak):
+            ax.add_collection(_LC([np.asarray(q.coords) for g in ak.geometry for q in getattr(g, "geoms", [g])], colors=ton, linewidths=1.3 * olcek * kal ** 0.6, zorder=4.5))
+        if len(yol):
+            wl = np.broadcast_to(_yol_genislik(yol, olcek), len(yol))
+            seg = [(np.asarray(q.coords), w_) for g, w_ in zip(yol.geometry, wl) for q in getattr(g, "geoms", [g])]
+            if kal == 1:
+                seg = [q for q in seg if q[1] >= 0.5 * olcek]
+            ax.add_collection(_LC([q[0] for q in seg], colors=_karis(ton, zem, 0.1), linewidths=[0.62 * kal * q[1] + 0.25 * olcek for q in seg], zorder=3))
+            ax.add_collection(_LC([q[0] for q in seg], colors=zem, linewidths=[0.62 * kal * q[1] for q in seg], zorder=4))
+        if len(b):
+            pc = PolyCollection([np.asarray(g.exterior.coords) for g in b.geometry], facecolors=koyu if kal > 1 else ton, edgecolors="none", zorder=5)
+            pc.set_gid("binalar")
+            ax.add_collection(pc)
+    ek = fig.add_axes([0, 1 - bolme - 0.006, 1, 0.006])
+    ek.set_axis_off(), ek.set_facecolor(zem)
+    _atif_yaz(fig, ATIF + " · " + DEM_ATIF, _karis(koyu, zem, 0.25), olcek)
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_ikiolcek_{palet}_{format}"
+    _kaydet(fig, ad, zem, onizleme)
+    print(f"İki ölçek posteri: {ad}.svg | .pdf | .png")
     return ad
 
 

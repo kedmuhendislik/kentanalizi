@@ -1,5 +1,13 @@
 # Sürümler
 
+## 0.38.0 — altı yeni görsel dil
+- `desen_poster`: her büyüme dönemi ayrı bir işaretle dokunur (çizgi, nokta, artı); sanayi taralı, taşkın dolu.
+- `kabartma_poster`: il ya da ilçe, gerçek yükseklikle kabarır ve gölgesi kâğıda düşer.
+- `ufuk_poster`: dağın önünde kent; gerçek binalar ve gerçek yükseklik profilleri, bakış yönü kendiliğinden bulunur, abartma yazılır.
+- `odak_poster`: park, okul ya da sağlık yerleri düğüm; Gabriel komşuluğu, daire büyüklüğü en yakın nüfus.
+- `iki_olcek`: aynı yer geniş ve yakın ölçekte, tek mürekkep.
+- `kutle(veri="donem" | "taskin")`: beyaz kütleler yerine veriye göre renklenen kütleler.
+
 ## 0.37.0 — hizmet büyümeye yetişti mi?
 - `hizmet_buyume`: her dönemde açılan yerde bugün yaşayanların okul, sağlık, park ve camiye sokak ağı mesafesi.
 - Dayanıklılık sınaması: OSM'de eksik tesisler (resmî sayı − OSM) rastgele eklenir; eski–yeni farkı ayakta kalmazsa "belirsiz" yazılır.

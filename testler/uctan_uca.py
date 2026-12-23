@@ -3,7 +3,7 @@
 Çalıştırma:  python testler/uctan_uca.py
 Ağ gerektirmez (Macrostrat isteği taklit edilir; DEM, NASA ve nüfus sahte dosyalardır).
 """
-import os, sys, shutil, tempfile, traceback
+import contextlib, io, os, sys, shutil, tempfile, traceback
 
 KOK = tempfile.mkdtemp(prefix="ka_test_")
 os.environ["KENTANALIZI_KOK"] = KOK
@@ -807,6 +807,42 @@ def _bina_yasi():
         for p in ka.ISIK_PALET:
             y_ = ka.hizmet_poster(A, Y, R, palet=p, onizleme=False)
             assert "hizmet_0" in open(y_ + ".svg", encoding="utf-8").read()
+        # görsel diller
+        ka._raster_yaz(fg, gv, gt_, utm)
+        for f_, kw, im in ((ka.desen_poster, {"palet": "kiremit"}, "donem_1"), (ka.iki_olcek, {}, "yuksek")):
+            y_ = f_(A, Y, R, onizleme=False, **kw)
+            assert im in open(y_ + ".svg", encoding="utf-8").read(), im
+        for v_ in ("donem", "taskin"):
+            y_ = ka.kutle(A, Y, R, veri=v_, onizleme=False)
+            assert y_.endswith(v_)
+        os.remove(fg)
+        eski_h = ka._hizmet_yerleri
+        ka._hizmet_yerleri = lambda *a, **q: ({"okul": np.array([[cx + x_, cy + y_] for x_ in (-900.0, 0.0, 900.0) for y_ in (-900.0, 0.0, 900.0)]), "saglik": np.empty((0, 2)),
+                                               "park": np.empty((0, 2)), "cami": np.empty((0, 2))}, {})
+        try:
+            cikti = io.StringIO()
+            with contextlib.redirect_stdout(cikti):
+                y_ = ka.odak_poster(A, Y, R, tur="okul", onizleme=False)
+            assert "9 odak" in cikti.getvalue() and "ortanca bağ 900 m" in cikti.getvalue()      # 3 × 3 ızgarada komşular 900 m
+        finally:
+            ka._hizmet_yerleri = eski_h
+        # ufuk ve kabartma: 30 km'lik DEM yerine yapay arazi
+        N_ = 700
+        xs_ = (np.arange(N_) - N_ / 2) * 90
+        zz = (550 + 700 * np.exp(-(((xs_[None, :]) / 9000) ** 2 + ((-xs_[:, None] + 14000) / 3000) ** 2))).astype("float32")      # 14 km güneyde dağ
+        eski_d = ka._dem_kare
+        ka._dem_kare = lambda a_, y_, d_: (zz, cx - N_ * 45, cy + N_ * 45, 90) if d_ > 5000 else eski_d(a_, y_, d_)
+        try:
+            y_ = ka.ufuk_poster(A, Y, R, onizleme=False)
+            assert abs(int(y_.split("_ufuk_")[1].split("_")[0]) - 180) <= 12 and "binalar" in open(y_ + ".svg", encoding="utf-8").read()
+            sn_ = gpd.GeoSeries([Point(cx, cy - 8000).buffer(15000)], crs=utm).to_crs(4326).iloc[0]
+            assert os.path.getsize(ka.kabartma_poster(A, sn_, piksel=300, onizleme=False) + ".png") > 50000
+        finally:
+            ka._dem_kare = eski_d
+        kule = np.zeros((60, 60), "float32")             # 10 px yüksek kule, tan = 0,5 → gölge 20 px
+        kule[30, 30] = 10
+        gg = ka._golge_yuru(kule, -1.0, 0.0, 0.5, 40)
+        assert gg[30, 31:46].min() > 0.9 and gg[30, 52:].max() == 0 and gg[30, :30].max() == 0 and gg[31].max() == 0
     finally:
         ka._stac_oku, ka._ghsl_bul, requests.get = eski
         yv = ka._vy(A, R, "yerlesim_yili", "tif")
