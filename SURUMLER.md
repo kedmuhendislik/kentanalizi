@@ -1,5 +1,10 @@
 # Sürümler
 
+## 0.37.0 — hizmet büyümeye yetişti mi?
+- `hizmet_buyume`: her dönemde açılan yerde bugün yaşayanların okul, sağlık, park ve camiye sokak ağı mesafesi.
+- Dayanıklılık sınaması: OSM'de eksik tesisler (resmî sayı − OSM) rastgele eklenir; eski–yeni farkı ayakta kalmazsa "belirsiz" yazılır.
+- `hizmet_poster`: ışığı yanan sokaklar; her sokak yakınındaki hizmet sayısı kadar parlar, yazısız.
+
 ## 0.36.1
 - `kent_buyumesi`: kent, çevresindeki köy ve tesislerden ayrıldı (bitişik en büyük yerleşim). 0.36.0'da köyler yüzünden "yakın çevre" bütün kareyi
   kaplıyordu; o sürümün seçicilik sayıları kullanılmamalı.

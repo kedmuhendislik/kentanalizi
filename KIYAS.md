@@ -149,6 +149,7 @@ Yenişehir, Bayındır, Çalıtepe) ölçüm ZC iken tahminin ZD kalması.
 | GHS-AGE R2025A — JRC | açık veri (CC BY 4.0) | **ret (Batman)** | binaların %73'ü 1980 öncesi çıktı; kent nüfusu 1980'de 86.172, 2010'da 325.020 |
 | GHS-BUILT-H R2023A — JRC | açık veri (CC BY 4.0) | **kabul (çekinceli)** | 100 m hücre ortalaması |
 | WSF Evolution — DLR | açık veri (CC BY 4.0) | **kabul (Batman'da sınandı)** | alan oranı 0,34 / yayın 0,37; mahalle sırası 0,78, eşik 0,75; 1985 öncesi ayrılamaz, 2015 sonrası yok |
+| Batman merkez okul sayısı (97 ilkokul, 77 ortaokul) | İl MEM açıklaması, yerel gazete 2025 | **kıyas** | köyler dahil; OSM okul eksikliğinin üst sınırı olarak kullanılır |
 | dergipark 556266 — Batman kentsel alanı 1985: 1.033 ha, 2016: 2.763 ha | hakemli makale (Landsat) | **kıyas** | doğruluk oranı yayımlanmamış; çalışma sınırı koordinatsız, oran kullanılır |
 | Sunkar ve Tonbul (2010) — Batman'ın kuruluşu ve gelişmesi | hakemli makale | **kıyas** | mahallelerin kuruluş dönemleri; 1990 ve 2000 nüfusu diğer makaleden farklı |
 | Dönem → hasar görebilirlik (0,66 / 0,58 / 0,50) | kabul | **varsayım** | sınıf değerleri Lagomarsino–Giovinazzi betonarme aralığından; döneme atama aracın kabulü |

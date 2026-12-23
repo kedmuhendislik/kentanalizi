@@ -778,6 +778,35 @@ def _bina_yasi():
             y_ = ka.buyume_poster(A, Y, R, palet=p, onizleme=False)
             assert "yayilis_1985" in open(y_ + ".svg", encoding="utf-8").read()
         os.remove(fg)
+        # hizmet: 100 m'lik dik ağda en yakın tesise mesafe = Manhattan mesafesi
+        M_, xy_, ana_, _ = ka._ag_seyrek(A, Y, R, utm)
+        ok_ = np.array([[cx - 700.0, cy + 200.0]])
+        u_ = ka._uzaklik(M_, xy_, ana_, ok_)
+        ic_ = np.abs(xy_ - ok_[0]).max(axis=1) < 650
+        assert ic_.sum() > 50 and np.allclose(u_[ic_], np.abs(xy_[ic_] - ok_[0]).sum(axis=1), atol=1)
+        eski_h, eski_v = ka._hizmet_yerleri, ka.VAKALAR["batman"]["resmi_tesis"]
+        bati_ = np.array([[cx + x_, cy + y_] for x_ in (-1200.0, -700.0, -200.0) for y_ in (-1000.0, -400.0, 200.0, 800.0)])
+        ka._hizmet_yerleri = lambda *a, **q: ({"okul": bati_, "saglik": bati_ + [1400, 0], "park": np.empty((0, 2)), "cami": np.vstack([bati_, bati_ + [1400, 0]])},
+                                              {"okul": 12, "saglik": 12, "park": 0, "cami": 24})
+        ka.yas_sinama = lambda *a, **q: (True, None)
+        try:
+            def karar(n_):
+                ka.VAKALAR["batman"]["resmi_tesis"] = {"okul": {"sayi": n_, "kaynak": "test"}, "saglik": {"sayi": 12, "kaynak": "test"}}
+                ht, hd, hq = ka.hizmet_buyume(A, Y, R, tekrar=20, onizleme=False)
+                return ht.set_index("donem"), hd.set_index("hizmet")
+            ht, hd = karar(12)
+            o1 = hd.loc["okul (ilk ve orta)"]
+            assert o1["eski_%"] > 70 and o1["yeni_%"] < 50 and o1["karar"] == "fark sağlam"
+            assert hd.loc["sağlık (ASM, klinik, hastane)", "karar"] == "fark yok ya da yeni daha iyi" and "park_m" not in ht
+            _, hd = karar(60)                            # 48 eksik okul farkı açıklayabilir
+            assert hd.loc["okul (ilk ve orta)", "karar"] == "belirsiz: eksik veri farkı açıklayabilir"
+        finally:
+            ka._hizmet_yerleri, ka.VAKALAR["batman"]["resmi_tesis"], ka.yas_sinama = eski_h, eski_v, eski_s
+        P_, n_ = ka._hizmet_yerleri(A, Y, R, utm)
+        assert n_["okul"] == 3 and n_["park"] == 2 and len(P_["park"]) > 10 and n_["saglik"] == 7
+        for p in ka.ISIK_PALET:
+            y_ = ka.hizmet_poster(A, Y, R, palet=p, onizleme=False)
+            assert "hizmet_0" in open(y_ + ".svg", encoding="utf-8").read()
     finally:
         ka._stac_oku, ka._ghsl_bul, requests.get = eski
         yv = ka._vy(A, R, "yerlesim_yili", "tif")

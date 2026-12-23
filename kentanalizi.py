@@ -11,7 +11,7 @@ import pandas as pd
 import folium
 from shapely.geometry import box
 
-SURUM = "0.36.1"
+SURUM = "0.37.0"
 
 if int(ox.__version__.split(".")[0]) < 2:
     raise ImportError(f"kentanalizi OSMnx 2.x gerektirir (yüklü: {ox.__version__}). Başlat hücresinde: !pip install -U osmnx")
@@ -2844,6 +2844,8 @@ VAKALAR = {
                         "bina": 4000, "nufus": 40000, "kaynak": "NWSA 4A (2010), İluh Deresi taşkın riski; HEC-RAS sonucu"},
         "sondaj": {"kuyu": KUYU_GULSEVER, "spt": SPT_GULSEVER, "lab": LAB_GULSEVER, "epsg": 5258, "kaynak": "Gülsever (2024) YL tezi, Dicle Üniv."},
         "mahalle_hasar": {"ad": "2006 seli, resmî hasar kaydı", "veri": HASAR_2006, "kaynak": "Gülsever (2024), Tablo 3.1"},
+        # merkez ilçe toplamı (köyler dahil): kent içi eksik bundan küçüktür, sınama bu yüzden temkinlidir
+        "resmi_tesis": {"okul": {"sayi": 174, "kaynak": "İl Milli Eğitim Müdürü açıklaması, Batman Gazetesi (2025): merkezde 97 ilkokul, 77 ortaokul (köyler dahil)"}},
         # nüfus: 1990 ve 2000 için yayınlar farklı sayı veriyor (147.347/168.779; 246.678/272.787); Tablo 1'deki sayım değerleri alındı
         "kent_gelisim": {"dist": 7000, "alan_ha": {1985: 1033, 2016: 2763},
                          "nufus": {1985: 110036, 1990: 147347, 2000: 246678, 2010: 325020},
@@ -5811,24 +5813,41 @@ def _izgaraya(a, tr, k):
     return _ornekle(Katman("a", a, tr, k.crs), X.ravel(), Y.ravel(), "nearest").reshape(H, W)
 
 
-def kent_buyumesi(alan, yer, dist, onizleme=True):
-    """Kent nereye büyüdü? Yerleşim yılını taşkın, zemin, eğim ve nüfusla birleştirir → (dönem tablosu, seçicilik tablosu, Katman).
-
-    Kent kaydı varsa önce yas_sinama yapılır; geçmezse hesap durur. Taşkın güven haritası yoksa üretilir (uzun sürebilir).
-    """
+def _kent_donem(alan, yer, dist):
+    """Sınanmış yerleşim yılı ızgarası, yalnız kent → (Katman, dönem kodu dizisi, kent dışı ha, sınama sonucu)."""
     from scipy.ndimage import distance_transform_edt, label
     with _ctx.redirect_stdout(_io.StringIO()):
         gecti, _ = yas_sinama(alan, yer)
     if gecti is False:
         raise RuntimeError("Tarihleme verisi bu kentte sınamayı geçmedi; büyüme yorumu yapılmaz (ka.yas_sinama).")
     k = yerlesim_yili(alan, yer, dist)
-    dn, a_ha = _donem(k.dizi), k.transform.a ** 2 / 1e4
+    dn = _donem(k.dizi)
     bag, nb = label(distance_transform_edt(dn == 0, sampling=k.transform.a) <= BUYUME_KOPUK)      # kent: en büyük bitişik yerleşim
     kent = bag == np.argmax(np.bincount(bag[dn > 0], minlength=nb + 1)) if nb else dn > 0
-    disarida = ((dn > 0) & ~kent).sum() * a_ha
+    disarida = float(((dn > 0) & ~kent).sum() * k.transform.a ** 2 / 1e4)
     dn = np.where(kent, dn, 0)
     if not (dn > 1).any():
         raise RuntimeError("Bu karede 1985 sonrası yeni yerleşim yok.")
+    return k, dn, disarida, gecti
+
+
+def _nufus_nokta(alan, yer, dist, crs):
+    """Nüfus rasterı → noktalar (kisi), metrik."""
+    import rasterio
+    na, ntr, _ = nufus(alan, yer, dist)
+    with rasterio.open(_vy(alan, dist, "nufus", "tif")) as d_:
+        ncrs = d_.crs
+    return _raster_noktalar(np.where(na > 0, na, np.nan), ntr, ncrs, "kisi").to_crs(crs)
+
+
+def kent_buyumesi(alan, yer, dist, onizleme=True):
+    """Kent nereye büyüdü? Yerleşim yılını taşkın, zemin, eğim ve nüfusla birleştirir → (dönem tablosu, seçicilik tablosu, Katman).
+
+    Kent kaydı varsa önce yas_sinama yapılır; geçmezse hesap durur. Taşkın güven haritası yoksa üretilir (uzun sürebilir).
+    """
+    from scipy.ndimage import distance_transform_edt
+    k, dn, disarida, gecti = _kent_donem(alan, yer, dist)
+    a_ha = k.transform.a ** 2 / 1e4
     gy_ = _vy(alan, dist, "taskinguven_500doygun", "tif")
     if not os.path.exists(gy_):
         with _ctx.redirect_stdout(_io.StringIO()):
@@ -5850,11 +5869,7 @@ def kent_buyumesi(alan, yer, dist, onizleme=True):
     yon = np.round(np.degrees(np.arctan2(Y - my, X - mx)) / 45).astype(int) % 8
     uz = np.hypot(X - mx, Y - my) / 1000
     try:                                                 # bugünkü nüfus, oturduğu yerin dönemine göre
-        import rasterio
-        na, ntr, _ = nufus(alan, yer, dist)
-        with rasterio.open(_vy(alan, dist, "nufus", "tif")) as d_:
-            ncrs = d_.crs
-        q = _raster_noktalar(np.where(na > 0, na, np.nan), ntr, ncrs, "kisi").to_crs(k.crs)
+        q = _nufus_nokta(alan, yer, dist, k.crs)
         nd = _donem(_yil_nokta(k, q.geometry.x, q.geometry.y, en_cok=75))
         nk = {n: _ornekle(Katman("m", m_.astype("float32"), k.transform, k.crs), q.geometry.x, q.geometry.y, "nearest") > 0.5 for n, m_ in kosul.items()}
         kisi = q["kisi"].to_numpy()
@@ -5925,6 +5940,201 @@ def kent_buyumesi(alan, yer, dist, onizleme=True):
     if onizleme:
         _onizle(hedef)
     return t, sc, k
+
+
+# ================================================================ HİZMET BÜYÜMEYE YETİŞTİ Mİ?
+# Her dönemde açılan yerde bugün yaşayanların okula, sağlığa ve parka sokak ağı mesafesi. Hizmet yerleri OSM'den gelir ve eksiktir;
+# bu yüzden eksik tesisler (resmî sayı − OSM sayısı) iki varsayımla rastgele eklenip eski–yeni farkının ayakta kalıp kalmadığına bakılır.
+HIZMET = {"okul": ("okul (ilk ve orta)", 500), "saglik": ("sağlık (ASM, klinik, hastane)", 500), "park": ("park ve oyun alanı", 500),
+          "cami": ("cami (karşılaştırma için)", 400)}       # mesafe: MPYY Madde 12
+HIZMET_NOT = ("Mesafe bugünkü tesislere ve bugünkü nüfusa göredir; tesisin ne zaman açıldığı bilinmez. OSM'de olmayan tesis 'yok' görünür. "
+              "Kapasite, sınıf mevcudu ve hekim sayısı hesapta yoktur; yakın okul yer bulunduğu anlamına gelmez. "
+              "Seyrek yerleşimde MPYY 12(4) daha uzun mesafeye izin verir.")
+
+
+def _hizmet_yerleri(alan, yer, dist, crs):
+    """Hizmet noktaları → {tür: (N, 2) koordinat dizisi}, {tür: tesis sayısı}. Parkta giriş bilinmediği için kenar noktaları kullanılır."""
+    import shapely
+    nok = lambda g: np.c_[g.geometry.representative_point().x, g.geometry.representative_point().y] if len(g) else np.empty((0, 2))
+    d = donatilar(alan, yer, dist)
+    d = d.to_crs(crs) if len(d) else d
+    P, n = {}, {}
+    o = d[d["tur"].isin(["ilkokul", "ortaokul", "okul_turu_bilinmiyor"])] if len(d) else d
+    P["okul"] = np.unique(np.round(nok(o)), axis=0)      # ilköğretim iki türde de geçer: aynı nokta bir kez
+    c = d[d["tur"] == "cami"] if len(d) else d
+    P["cami"] = nok(c)
+    h = getir(alan, yer, dist, "saglik")
+    if len(h):
+        h = h.to_crs(crs)
+        h = h[h["amenity"].astype(str) != "pharmacy"] if "amenity" in h else h
+    P["saglik"] = nok(h)
+    y = getir(alan, yer, dist, "yesil")
+    if len(y) and "leisure" in y:
+        y = y[y["leisure"].astype(str).isin(["park", "playground"])].to_crs(crs)
+        q = []
+        for g in y.geometry:
+            if g.geom_type in ("Polygon", "MultiPolygon"):
+                q.append(shapely.get_coordinates(shapely.segmentize(g.boundary, 40)))
+            else:
+                q.append(np.array([[g.representative_point().x, g.representative_point().y]]))
+        P["park"] = np.vstack(q) if q else np.empty((0, 2))
+        n["park"] = len(y)
+    else:
+        P["park"], n["park"] = np.empty((0, 2)), 0
+    for t in ("okul", "cami", "saglik"):
+        n[t] = len(P[t])
+    return P, n
+
+
+def _agirlikli_ortanca(x, w):
+    i = np.argsort(x)
+    c = np.cumsum(np.asarray(w)[i])
+    return float(np.asarray(x)[i][np.searchsorted(c, c[-1] / 2)]) if len(x) and c[-1] > 0 else np.nan
+
+
+def _ag_seyrek(alan, yer, dist, crs):
+    """Yürüme ağı → (seyrek komşuluk matrisi, düğüm koordinatları, kenarlar). Yalnız en büyük bağlı parça."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    G, ids, xy = _ag(alan, yer, dist, crs)
+    no = {n: i for i, n in enumerate(ids)}
+    u, v, w, geo = [], [], [], []
+    for a, b, e in G.edges(data=True):
+        if a == b:
+            continue
+        u.append(no[a]), v.append(no[b]), w.append(max(float(e.get("length", 0)), 0.1)), geo.append(e.get("geometry"))
+    u, v, w = np.array(u), np.array(v), np.array(w)
+    s_ = np.lexsort((w, np.maximum(u, v), np.minimum(u, v)))     # paralel kenarların en kısası (matris toplamasın)
+    k_ = np.c_[np.minimum(u, v), np.maximum(u, v)][s_]
+    ilk = np.r_[True, (np.diff(k_, axis=0) != 0).any(axis=1)]
+    s_ = s_[ilk]
+    M = coo_matrix((np.r_[w[s_], w[s_]], (np.r_[u[s_], v[s_]], np.r_[v[s_], u[s_]])), shape=(len(ids),) * 2).tocsr()
+    _, et = connected_components(M, directed=False)
+    ana = et == np.argmax(np.bincount(et))
+    return M, xy, ana, (u, v, geo)
+
+
+def _uzaklik(M, xy, ana, P, sinir=3000.0):
+    """Her düğümün en yakın tesise ağ mesafesi (m); tesisin ağa bağlanma mesafesi dahil."""
+    from scipy.sparse.csgraph import dijkstra
+    from scipy.spatial import cKDTree
+    if not len(P):
+        return np.full(len(xy), np.inf)
+    ix = np.nonzero(ana)[0]
+    d, i = cKDTree(xy[ix]).query(P)
+    ok = d <= 300
+    if not ok.any():
+        return np.full(len(xy), np.inf)
+    return dijkstra(M, directed=False, indices=np.unique(ix[i[ok]]), min_only=True, limit=sinir)
+
+
+def hizmet_buyume(alan, yer, dist, tekrar=60, onizleme=True):
+    """Hizmet büyümeye yetişti mi? → (dönem tablosu, dayanıklılık tablosu, nüfus noktaları GeoDataFrame).
+
+    Dönem tablosu: her dönemde açılan yerde bugün yaşayanların ortanca mesafesi (<tür>_m) ve MPYY mesafesindeki payı (<tür>_%).
+    Dayanıklılık: eski (1985) ile yeni (1991 sonrası) farkı; OSM'de eksik tesisler eklendiğinde fark sürüyor mu?
+    """
+    from scipy.spatial import cKDTree
+    k, dn, _, gecti = _kent_donem(alan, yer, dist)
+    q = _nufus_nokta(alan, yer, dist, k.crs)
+    kk = Katman("y", np.where(dn > 0, k.dizi, np.nan).astype("float32"), k.transform, k.crs)
+    q["donem"] = _donem(_yil_nokta(kk, q.geometry.x, q.geometry.y, en_cok=75))
+    q = q[q["donem"] > 0].reset_index(drop=True)
+    M, xy, ana, _ = _ag_seyrek(alan, yer, dist, k.crs)
+    ix = np.nonzero(ana)[0]
+    dq, iq = cKDTree(xy[ix]).query(np.c_[q.geometry.x, q.geometry.y])
+    iq = ix[iq]
+    P, say = _hizmet_yerleri(alan, yer, dist, k.crs)
+    kenar = np.nonzero(dn > 0)
+    ka_ = cKDTree(np.c_[k.transform.c + (kenar[1] + 0.5) * k.transform.a, k.transform.f + (kenar[0] + 0.5) * k.transform.e])
+    icinde = {t: (ka_.query(p)[0] <= 200) if len(p) else np.zeros(0, bool) for t, p in P.items()}
+    w = q["kisi"].to_numpy()
+    for t in HIZMET:
+        q[f"{t}_m"] = np.minimum(_uzaklik(M, xy, ana, P[t])[iq] + dq, 3000)
+    dnm = q["donem"].to_numpy()
+    sat, a_ha = [], k.transform.a ** 2 / 1e4
+    for d in YAS_DONEM:
+        m = dnm == d
+        if not m.any():
+            continue
+        st = {"donem": YAS_DONEM[d], "nufus": int(w[m].sum().round(-2)), "kisi_ha": int(round(w[m].sum() / max((dn == d).sum() * a_ha, 1e-9)))}
+        for t, (_, r_) in HIZMET.items():
+            if say[t]:
+                x = q[f"{t}_m"].to_numpy()[m]
+                st[f"{t}_m"], st[f"{t}_%"] = int(round(_agirlikli_ortanca(x, w[m]))), int(round(100 * w[m][x <= r_].sum() / w[m].sum()))
+        uc = [t for t in ("okul", "saglik", "park") if say[t]]
+        st["hicbiri_%"] = int(round(100 * w[m][np.all([q[f"{t}_m"].to_numpy()[m] > HIZMET[t][1] for t in uc], axis=0)].sum() / w[m].sum())) if uc else np.nan
+        sat.append(st)
+    t_ = pd.DataFrame(sat)
+    # dayanıklılık
+    eski, yeni = dnm == 1, dnm >= 3
+    pay = lambda x, r_, m: 100 * w[m][x[m] <= r_].sum() / max(w[m].sum(), 1e-9)
+    resmi = (vaka(yer) or {}).get("resmi_tesis", {})
+    rng, dy = np.random.default_rng(1), []
+    if eski.any() and yeni.any():
+        for t, (ad, r_) in HIZMET.items():
+            if not say[t]:
+                continue
+            x = q[f"{t}_m"].to_numpy()
+            u = {"hizmet": ad, "OSM_kentte": int(icinde[t].sum()) if t != "park" else say[t], "eski_%": round(pay(x, r_, eski)), "yeni_%": round(pay(x, r_, yeni)),
+                 "fark": round(pay(x, r_, yeni) - pay(x, r_, eski))}
+            rs = resmi.get(t)
+            if rs:
+                eksik = max(rs["sayi"] - u["OSM_kentte"], 0)
+                u["resmi"], u["eksik"] = rs["sayi"], eksik
+                taban = _uzaklik(M, xy, ana, P[t])
+                for et, agir in (("esit", w), ("hepsi_yeni", w * yeni)):       # eksik tesisler nüfusa göre dağılsa / hepsi yeni yerlerde olsa
+                    f_ = []
+                    for _ in range(tekrar if eksik else 1):
+                        if eksik:
+                            sec = rng.choice(len(q), eksik, p=agir / agir.sum())
+                            ek = np.c_[q.geometry.x.to_numpy()[sec], q.geometry.y.to_numpy()[sec]] + rng.uniform(-100, 100, (eksik, 2))
+                            xx = np.minimum(taban, _uzaklik(M, xy, ana, ek))[iq] + dq
+                        else:
+                            xx = x
+                        f_.append(pay(xx, r_, yeni) - pay(xx, r_, eski))
+                    u[f"fark_{et}"] = f"{np.median(f_):.0f} ({np.percentile(f_, 5):.0f}…{np.percentile(f_, 95):.0f})"
+                    u[f"_{et}"] = np.percentile(f_, 95)
+                u["karar"] = ("fark yok ya da yeni daha iyi" if u["fark"] >= -5 else "fark sağlam" if u["_hepsi_yeni"] < -5 else
+                              "büyük olasılıkla fark var" if u["_esit"] < -5 else "belirsiz: eksik veri farkı açıklayabilir")
+                u.pop("_esit"), u.pop("_hepsi_yeni")
+            else:
+                u["karar"] = "resmî sayı yok: OSM eksikliği sınanamadı"
+            dy.append(u)
+    dy = pd.DataFrame(dy)
+    print("Dönem dönem hizmete mesafe (<tür>_m ortanca, <tür>_% MPYY mesafesindeki nüfus payı; hicbiri_%: okul, sağlık, park üçü de uzak):")
+    print(t_.to_string(index=False))
+    bos = [HIZMET[t][0] for t in HIZMET if not say[t]]
+    if bos:
+        print("⚠ OSM'de hiç kayıt yok, hesaplanmadı: " + ", ".join(bos))
+    if len(dy):
+        print("\nEski (1985 yerleşimi) ile yeni (1991 sonrası) farkı, yüzde puan; eksik tesisler eklenince ortanca (%5…%95):")
+        print(dy.to_string(index=False))
+    for t, rs in resmi.items():
+        print(f"  Resmî sayı ({HIZMET[t][0]}): {rs['sayi']}, {rs['kaynak']}")
+    print("⚠", HIZMET_NOT)
+    kok = f"{alan}_{dist}_hizmet_buyume"
+    t_.to_csv(f"{_ck(alan, 'tablo')}/{kok}.csv", index=False, encoding="utf-8-sig")
+    dy.to_csv(f"{_ck(alan, 'tablo')}/{kok}_dayaniklilik.csv", index=False, encoding="utf-8-sig")
+    q["hizmet_sayisi"] = sum((q[f"{t}_m"] <= HIZMET[t][1]).astype(int) for t in ("okul", "saglik", "park"))
+    q.to_crs(4326).to_file(f"{_ck(alan, 'qgis')}/{kok}.geojson", driver="GeoJSON")
+    from matplotlib.lines import Line2D
+    renk = {0: "#b3392f", 1: "#e39a57", 2: "#a9c9a4", 3: "#2f7d6b"}
+    fig = Figure(figsize=(6.6, 5.8), facecolor="white")
+    ax = fig.add_axes([0.01, 0.02, 0.78, 0.96])
+    ax.scatter(q.geometry.x, q.geometry.y, s=np.clip(q["kisi"] / max(q["kisi"].quantile(0.95), 1e-9), 0.1, 1.5) * 5, c=q["hizmet_sayisi"].map(renk), linewidths=0)
+    if (dn == 1).any():
+        H, W = dn.shape
+        ax.contour(k.transform.c + (np.arange(W) + 0.5) * k.transform.a, k.transform.f + (np.arange(H) + 0.5) * k.transform.e, (dn == 1).astype(float),
+                   levels=[0.5], colors="#30343a", linewidths=0.35)
+    ax.set_aspect("equal"), ax.set_axis_off()
+    fig.legend(handles=[Line2D([], [], marker="o", ls="", color=renk[i], label=f"{i} / 3 hizmet yakın") for i in (3, 2, 1, 0)] +
+               [Line2D([], [], color="#30343a", lw=0.6, label="1985 yerleşimi")], loc="center right", fontsize=7.5, frameon=False)
+    hedef = f"{_ck(alan, 'raster')}/{kok}.png"
+    fig.savefig(hedef, dpi=170)
+    if onizleme:
+        _onizle(hedef)
+    return t_, dy, q
 
 
 # ================================================================ SONDAJ YERİ ÖNERİSİ
@@ -8126,6 +8336,32 @@ def buyume_poster(alan, yer, dist, palet="halka", format="ig", adim=2, onizleme=
     ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_buyume_{palet}_{format}"
     _kaydet(fig, ad, p["zemin"], onizleme)
     print(f"Büyüme posteri: {ad}.svg | .pdf | .png")
+    return ad
+
+
+ISIK_PALET = {
+    "gece": {"zemin": "#0c0f16", "atif": "#7d8494", "renk": {0: "#232a3a", 1: "#5b4a6e", 2: "#d98a4e", 3: "#ffe6a8"}},
+    "kagit": {"zemin": "#f3efe6", "atif": "#7a7264", "renk": {0: "#dcd5c6", 1: "#b9b7a4", 2: "#4f8a80", 3: "#123c43"}}}
+
+
+def hizmet_poster(alan, yer, dist, palet="gece", format="ig", onizleme=True):
+    """Işığı yanan sokaklar: her sokak, yürüme mesafesindeki hizmet sayısına (okul, sağlık, park) göre parlar; hizmetsiz sokak sönük (yazısız)."""
+    from matplotlib.collections import LineCollection as _LC
+    p = ISIK_PALET[palet]
+    fig, ax, _p, crs, olcek = _tuval(yer, dist, format, p["zemin"])
+    M, xy, ana, (u, v, geo) = _ag_seyrek(alan, yer, dist, crs)
+    P, _ = _hizmet_yerleri(alan, yer, dist, crs)
+    say = sum((_uzaklik(M, xy, ana, P[t]) <= HIZMET[t][1]).astype(int) for t in ("okul", "saglik", "park"))
+    c = np.minimum(say[u], say[v])
+    kes = [np.asarray(g.coords) if g is not None else xy[[a, b]] for g, a, b in zip(geo, u, v)]
+    for i, kal in ((0, 0.35), (1, 0.45), (2, 0.6), (3, 0.8)):
+        lc = _LC([kes[j] for j in np.nonzero(c == i)[0]], colors=p["renk"][i], linewidths=kal * olcek, capstyle="round", zorder=2 + i)
+        lc.set_gid(f"hizmet_{i}")
+        ax.add_collection(lc)
+    _atif_yaz(fig, ATIF, p["atif"], olcek)
+    ad = f"{_ck(alan, 'poster')}/{alan}_{dist}_hizmet_{palet}_{format}"
+    _kaydet(fig, ad, p["zemin"], onizleme)
+    print(f"Hizmet posteri: {ad}.svg | .pdf | .png")
     return ad
 
 
